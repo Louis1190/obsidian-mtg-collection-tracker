@@ -12,7 +12,7 @@ import { CopyCardModal } from "./copy-card-modal";
 // The four modals built their main screen with the same copied building blocks: name field, "Display settings"
 // section, "icon + label" buttons, Export/Import menus, Copy/Move, Merge duplicates, "Save and close" row. They
 // are here only once; each modal assembles them in order and with the callbacks of ITS section (what remains
-// specific to each: the deck's Format field, a deck's direct copy, the layout in rows or in a single grid, what
+// specific to each: the deck's Format field, a deck's direct copy, where the arrow of Export/Import sits, what
 // "Save" does). The sub-screens (confirmation, merge, cover, icon) are in entity-settings-screens.ts.
 
 // "Name" field — just the field, no inline "Save" button: Save lives at the very bottom of the window
@@ -38,22 +38,18 @@ export function addSectionTitle(contentEl: HTMLElement, text: string) {
 	contentEl.createDiv({ cls: "mtg-list-actions-section-title", text });
 }
 
-// "Classic" row of actions: 3 buttons of equal width (mtg-list-actions-action-row, flex:1). Suitable when the
-// number of buttons is a multiple of 3 (List/Wantlist: 3 rows of 3).
-export function createActionRow(contentEl: HTMLElement): HTMLElement {
+// SINGLE container for all the action buttons of a window (mtg-list-actions-wrap-row, a grid): automatic placement
+// fills a row before moving to the next CONTINUOUSLY across all the buttons — only the very LAST row can stay
+// incomplete, never a row in the middle. Three columns on a computer and a tablet (List/Wantlist: 3-3-3, Deck:
+// 3-3-2, Inbox: 3-3-1), two on a phone (styles.css). One row of three per group could not do that: wrapped to two
+// per row, each would leave its third button alone. `caretAtEnd` (List/Wantlist) pushes the arrow of Export and
+// Import to the right edge of the button and keeps the label centered; the other two windows keep it beside the
+// label, except on a phone where all four look alike.
+export function createActionGrid(contentEl: HTMLElement, { caretAtEnd = false } = {}): HTMLElement {
 	return contentEl.createDiv({
-		cls: "mtg-svg-btn-row mtg-list-actions-action-row mtg-list-actions-tight-row",
-	});
-}
-
-// SINGLE container for all the action buttons (mtg-list-actions-wrap-row, a grid with 3 fixed columns):
-// automatic placement fills a row of 3 before moving to the next CONTINUOUSLY across all the buttons — only
-// the very LAST row can stay incomplete (3-3-2), never a row in the middle. Used when the number of buttons is
-// not a multiple of 3 (Deck: 8, Inbox: 7), so as not to leave a clearly visible empty cell in the middle of a
-// row that is too short.
-export function createWrapRow(contentEl: HTMLElement): HTMLElement {
-	return contentEl.createDiv({
-		cls: "mtg-svg-btn-row mtg-list-actions-wrap-row mtg-list-actions-tight-row",
+		cls:
+			"mtg-svg-btn-row mtg-list-actions-wrap-row mtg-list-actions-tight-row" +
+			(caretAtEnd ? " mtg-list-actions-caret-end" : ""),
 	});
 }
 
@@ -236,7 +232,7 @@ export function renderDisplaySettings(
 	addSectionTitle(contentEl, "Display settings");
 
 	const coverRow = contentEl.createDiv({ cls: "mtg-svg-btn-row mtg-list-actions-action-row" });
-	addActionButton(coverRow, { icon: "image", label: "Choose cover image", onClick: d.onChooseCover });
+	addActionButton(coverRow, { icon: "image", label: "Cover image", onClick: d.onChooseCover });
 
 	const hasIcon = !!d.icon;
 	const iconBtn = coverRow.createEl("button", {
@@ -246,7 +242,7 @@ export function renderDisplaySettings(
 		? iconBtn.createSpan({ cls: "mtg-btn-with-icon-dropdown-label" })
 		: iconBtn;
 	setIcon(iconLabelWrap.createSpan(), "tag");
-	iconLabelWrap.createSpan({ text: "Choose icon" });
+	iconLabelWrap.createSpan({ text: "Icon" });
 	if (hasIcon) {
 		const removeIconBtn = iconBtn.createSpan({ cls: "mtg-btn-with-icon-remove" });
 		setIcon(removeIconBtn, "x");

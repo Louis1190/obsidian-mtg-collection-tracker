@@ -113,7 +113,8 @@ export interface GithubFailure {
 	status: number; // 0 = no response (network)
 	/** Ready-to-display sentence, never the raw content of the response. */
 	message: string;
-	/** Lasting fault (token, permissions, repository): no point retrying as is. */
+	/** Lasting fault (token, permissions, repository): no point retrying as is. The engine still retries a 401 a few times
+	 *  before believing it (AUTH_MAX_ATTEMPTS, plugin/github-sync.ts). */
 	fatal: boolean;
 	/** GitHub is refusing because of a rate limit (primary or secondary): the engine must wait, never insist. */
 	rateLimited?: boolean;

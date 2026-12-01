@@ -1,3 +1,4 @@
+import { LANGUAGES, getLanguage } from "./card-model";
 import { detectDeckCardFunction, deckFunctionSortKey } from "./deck-function";
 
 /* -------------------------------------------------------------------------- */
@@ -96,6 +97,8 @@ export type GroupByOption =
 	// oracleText/keywords (detectDeckCardFunction, ./deck-function) — see
 	// SortableCard further down for the required fields.
 	| "function"
+	// My Collection and My Decks only: a wanted card has no language.
+	| "language"
 	| "manaValue"
 	| "name"
 	| "quantity"
@@ -109,6 +112,7 @@ export type SortByOption =
 	| "color"
 	| "dateAdded"
 	| "dateModified"
+	| "language"
 	| "listName"
 	| "manaValue"
 	| "name"
@@ -124,6 +128,7 @@ export const GROUP_BY_OPTIONS: { value: GroupByOption; label: string }[] = [
 	{ value: "artist", label: "Artist" },
 	{ value: "color", label: "Color" },
 	{ value: "dateAdded", label: "Creation date" },
+	{ value: "language", label: "Language" },
 	{ value: "manaValue", label: "Mana value" },
 	{ value: "name", label: "Name" },
 	{ value: "quantity", label: "Quantity" },
@@ -151,6 +156,7 @@ export const SORT_BY_OPTIONS: { value: SortByOption; label: string }[] = [
 	{ value: "color", label: "Color" },
 	{ value: "dateAdded", label: "Creation date" },
 	{ value: "dateModified", label: "Date modified" },
+	{ value: "language", label: "Language" },
 	{ value: "listName", label: "List name" },
 	{ value: "manaValue", label: "Mana value" },
 	{ value: "name", label: "Name" },
@@ -188,8 +194,10 @@ export const DECK_SORT_BY_OPTIONS = SORT_BY_OPTIONS.filter(
 
 // Wantlist cards keep price and release date, but "listName" resolves
 // against settings.lists (the My Collection lists): meaningless for a card
-// that lives in a wantlist.
-export const WANTLIST_SORT_BY_OPTIONS = SORT_BY_OPTIONS.filter((o) => o.value !== "listName");
+// that lives in a wantlist. Nor have they a language (WantlistCard has no such
+// field), so "Language" is offered neither to sort nor to group them.
+export const WANTLIST_SORT_BY_OPTIONS = SORT_BY_OPTIONS.filter((o) => o.value !== "listName" && o.value !== "language");
+export const WANTLIST_GROUP_BY_OPTIONS = GROUP_BY_OPTIONS.filter((o) => o.value !== "language");
 
 export const RARITY_ORDER: Record<string, number> = {
 	common: 0,
@@ -276,6 +284,8 @@ export interface SortableCard {
 	listId?: string;
 	// Absent from a DeckCard (the "Release Date" sort isn't offered in a deck, see DECK_SORT_BY_OPTIONS).
 	releasedAt?: string;
+	// The language of the copy ("fr"...), "" or absent when none is chosen. Absent from a WantlistCard.
+	language?: string;
 	// "Group by Function" (My Decks only, see deck-function.ts) —
 	// oracleText/keywords already exist on
 	// CollectionCard/WantlistCard/DeckCard (see types.ts/data-model.ts), so
@@ -321,11 +331,28 @@ export function colorGroupLabel(card: SortableCard): string {
 // Moxfield. Deliberately the union of the cards' own colors, not the
 // "commander color identity" (which would also include the mana cost symbols
 // in the rules text) — this plugin doesn't have that data per card, only
-// `colors` (from the Scryfall field of the same name) is stored.
-export function deckColorIdentity(cards: { colors: string[] }[]): string[] {
+// `colors` (from the Scryfall field of the same name) is stored. Tokens and the
+// like (goesWithTokens) are no part of a deck: a white token puts no white pip on
+// a red one.
+export function deckColorIdentity(cards: (TypedCard & { colors: string[] })[]): string[] {
 	const seen = new Set<string>();
-	cards.forEach((c) => (c.colors ?? []).forEach((letter) => seen.add(letter)));
+	cards.filter((c) => !goesWithTokens(c)).forEach((c) => (c.colors ?? []).forEach((letter) => seen.add(letter)));
 	return [...seen].sort((a, b) => (COLOR_LETTER_ORDER[a] ?? 9) - (COLOR_LETTER_ORDER[b] ?? 9));
+}
+
+// "Language" lists the languages by their English name, like "Set", "Artist" and "Type".
+const LANGUAGE_RANK: ReadonlyMap<string, number> = new Map(
+	[...LANGUAGES].sort((a, b) => a.label.localeCompare(b.label)).map((l, rank) => [l.code, rank])
+);
+
+// A copy with no language chosen (or with a code the plugin has no entry for) comes after every language.
+export function languageSortKey(card: SortableCard): number {
+	return LANGUAGE_RANK.get(card.language ?? "") ?? LANGUAGE_RANK.size;
+}
+
+export function languageGroupLabel(card: SortableCard): string {
+	const language = getLanguage(card.language ?? "");
+	return language.code ? language.label : "No language";
 }
 
 // Numeric comparison when possible (collector numbers can contain letters,
@@ -372,6 +399,8 @@ export function compareCardsBy<T extends SortableCard>(
 				return (a.dateAdded || 0) - (b.dateAdded || 0);
 			case "dateModified":
 				return (a.dateModified || 0) - (b.dateModified || 0);
+			case "language":
+				return languageSortKey(a) - languageSortKey(b) || nameOf(a).localeCompare(nameOf(b));
 			case "listName":
 				return getListNameFor(lists, a).localeCompare(getListNameFor(lists, b));
 			case "manaValue":
@@ -413,6 +442,8 @@ export function groupSortValue<T extends SortableCard>(
 			);
 		case "color":
 			return colorSortKey(card);
+		case "language":
+			return languageSortKey(card);
 		case "rarity":
 			return RARITY_ORDER[card.rarity] ?? 0;
 		case "manaValue":
@@ -452,6 +483,8 @@ export function groupLabelFor<T extends SortableCard>(
 			return colorGroupLabel(card);
 		case "dateAdded":
 			return card.dateAdded ? new Date(card.dateAdded).toLocaleDateString() : "Unknown";
+		case "language":
+			return languageGroupLabel(card);
 		case "manaValue":
 			return `Mana value ${card.manaValue ?? 0}`;
 		case "name":
@@ -469,17 +502,45 @@ export function groupLabelFor<T extends SortableCard>(
 	}
 }
 
+type TypedCard = { typeLine: string; setName: string };
+
+// A token, an emblem or one of the helper cards printed with them ("On an Adventure", "Experience"...). Scryfall files them in
+// sets of their own, "<set> Tokens"; one filed elsewhere (a promo set, The List) says it in its type line.
+export function isTokenCard(card: TypedCard): boolean {
+	return /\b(?:Token|Emblem)\b/.test(card.typeLine || "") || (card.setName || "").endsWith(" Tokens");
+}
+
+// What goes into the last block of a view, under the "Tokens: …" title: the tokens, and the other cards nobody plays with
+// (art cards, substitute cards, minigames, theme cards). Scryfall types a face of each exactly "Card", whatever its set is
+// called. The whole face is compared: "Cardassian" is the creature type of real cards.
+export function goesWithTokens(card: TypedCard): boolean {
+	return isTokenCard(card) || (card.typeLine || "").split(" // ").includes("Card");
+}
+
+// What the title above an open list, wantlist or deck board counts: its cards without the last block, or all of them when
+// there is nothing else to set that block apart from. It then calls them tokens only if they all are: a list of art cards
+// is a list of cards.
+export function topCountTitle(pool: readonly TypedCard[]): { noun: "card" | "token"; counts: (card: TypedCard) => boolean } {
+	if (!pool.every(goesWithTokens)) return { noun: "card", counts: (card) => !goesWithTokens(card) };
+	return { noun: pool.length > 0 && pool.every(isTokenCard) ? "token" : "card", counts: () => true };
+}
+
 export interface CardGroup<T> {
 	label: string;
 	colorKeys?: string[];
 	manaValueKey?: number;
 	setCodeKey?: string;
+	// The language code of a "Group by language" header, for its flag; absent for the "No language" group.
+	languageKey?: string;
 	// Marks the "Recently Added" group pinned at the top of renderListDetail
 	// (see further down) — never set by groupAndSortCards itself. A dedicated
 	// boolean rather than a test on `label === "Recently Added"`: matching on
 	// the label text would be fragile (a real group by type/rarity/etc. could
 	// in theory carry that same label).
 	isRecentlyAdded?: boolean;
+	// The last block of an open list, wantlist or deck board: its tokens and the like (see goesWithTokens). Its label is
+	// empty: it has a title of its own instead of a group header.
+	isTokens?: boolean;
 	cards: T[];
 }
 
@@ -641,10 +702,36 @@ export function groupAndSortCards<T extends SortableCard>(
 					  : undefined,
 			manaValueKey: groupBy === "manaValue" ? groupCards[0]?.manaValue ?? 0 : undefined,
 			setCodeKey: groupBy === "set" ? groupCards[0]?.setCode : undefined,
+			languageKey: groupBy === "language" ? getLanguage(groupCards[0]?.language ?? "").code || undefined : undefined,
 			cards: sorted,
 		};
 	});
 
 	if (groupReverse) groups.reverse();
+	return groups;
+}
+
+// The groups of an open list, wantlist or deck board: its cards grouped and sorted as asked, then its tokens (and the like,
+// goesWithTokens) as ONE last block, in the chosen sort order but never grouped (a "White" header on both sides would also
+// share its collapsed state, which is kept by label). A view that holds nothing else is grouped like any other. `pool` is everything the view
+// holds, whatever the search keeps of it (`cards`), so that the layout doesn't change while one types.
+export function groupAndSortWithTokensLast<T extends SortableCard>(
+	pool: readonly T[],
+	cards: T[],
+	groupBy: GroupByOption,
+	sortBy: SortByOption,
+	sortReverse: boolean,
+	groupReverse: boolean,
+	lists: ListNameSource,
+	priceOf: (card: T) => number,
+	nameOf?: (card: T) => string
+): CardGroup<T>[] {
+	const group = (subset: T[], by: GroupByOption) =>
+		groupAndSortCards(subset, by, sortBy, sortReverse, groupReverse, lists, priceOf, nameOf);
+	if (pool.every(goesWithTokens)) return group(cards, groupBy);
+	const others = cards.filter((c) => !goesWithTokens(c));
+	const tokens = cards.filter(goesWithTokens);
+	const groups = others.length > 0 ? group(others, groupBy) : [];
+	if (tokens.length > 0) groups.push({ label: "", isTokens: true, cards: group(tokens, "none")[0].cards });
 	return groups;
 }

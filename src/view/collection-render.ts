@@ -22,7 +22,7 @@ import {
 	CardGroup,
 	RENDER_BATCH_SIZE,
 	sliceGroupsForRender,
-	groupAndSortCards,
+	groupAndSortWithTokensLast,
 } from "../core/card-sorting";
 import {
 	cardMatchesTokens,
@@ -47,12 +47,13 @@ import {
 	renderManaCostIcons,
 	setupPanelScrollFade,
 } from "../ui/card-detail-fx";
-import { renderCardsCountTitle } from "./shared-render-helpers";
+import { renderBackButton, renderCardsCountTitle, renderDetailStats, renderPriceTrend, renderTokensCountTitle } from "./shared-render-helpers";
 import { createBulkActionsBar, replaceInBulkBar } from "./bulk-actions-bar";
 import { setupPinnedCarousel } from "./pinned-carousel";
 import {
 	ListSettingsModal,
 } from "../modals/list-settings-modal";
+import { MissingCardsModal } from "../modals/missing-cards-modal";
 import { InboxSettingsModal } from "../modals/inbox-settings-modal";
 import { AddCardsModal } from "../modals/add-cards-modal";
 import { ChangePrintingModal } from "../modals/change-printing-modal";
@@ -62,6 +63,7 @@ import { CardDetailModal } from "../modals/card-detail-modal";
 import { CopyCardModal } from "../modals/copy-card-modal";
 import type { MTGCollectionView } from "../view";
 import { setSvgMarkup } from "../ui/svg-markup";
+import { describeSetProgress, formatSetProgress } from "../core/set-progress";
 
 /* -------------------------------------------------------------------------- */
 /*  My Collection: section/grid/detail rendering, row + tile building,
@@ -95,6 +97,7 @@ export function openAddCollectionCardsModal(this: MTGCollectionView, listId: str
 		onUndoAdd: (card, options, undoListId, delta) =>
 			this.plugin.undoAddToCollection(card.id, undoListId, options, delta),
 		destinationName: listName,
+		linkedSet: this.plugin.settings.lists.find((l) => l.id === listId)?.linkedSet,
 		// Drives the "Change printing"/"Move card" links of the "Add history"
 		// panel — see sourceKind, shared-search-ui.ts.
 		sourceKind: "collection",
@@ -224,6 +227,8 @@ export function renderCollectionSection(this: MTGCollectionView) {
 
 export function renderListGrid(this: MTGCollectionView) {
 	const filter = this.filterEl.value.trim().toLowerCase();
+	// The tiles of linked lists show their progress: the sizes of the sets are asked for only when there is such a list.
+	this.plugin.ensureSetProgress(this.plugin.settings.lists.flatMap((l) => (l.linkedSet ? [l.linkedSet] : [])));
 	// Inbox (system list, see CollectionList.isInbox/ensureInboxList) is
 	// removed from the array sorted/filtered by the user then reinjected
 	// separately, in the pinned row with "All Cards" (further down), so that
@@ -433,7 +438,7 @@ export function renderListTile(this: MTGCollectionView, grid: HTMLElement, group
 		textParent = content.createDiv({ cls: "mtg-set-tile-pinned-text" });
 	}
 
-	// Pictogram chosen manually (ListSettingsModal, "Choose icon") for a
+	// Pictogram chosen manually (ListSettingsModal, "Icon") for a
 	// normal list — same slightly translucent circle as above
 	// (.mtg-set-tile-pictogram-circle, reused as is), but placed in a simple
 	// nested row (mtg-set-tile-icon-row) rather than on .mtg-set-tile-content
@@ -465,14 +470,27 @@ export function renderListTile(this: MTGCollectionView, grid: HTMLElement, group
 	}
 
 	textParent.createDiv({ cls: "mtg-set-tile-name", text: group.name });
-	textParent.createDiv({
-		cls: "mtg-set-tile-meta",
-		text: `${group.cards.length} unique · ${group.totalQty} cards`,
-	});
-	textParent.createDiv({
+	const countsLine = textParent.createDiv({ cls: "mtg-set-tile-meta" });
+	const counts = `${group.cards.length} unique · ${group.totalQty} cards`;
+	// A list linked to a set says how much of it it holds, once the sizes of the sets are known: after the counts,
+	// or under them when the tile is too narrow (styles.css, .mtg-set-tile-counts, which also draws the dot between).
+	const progress = group.linkedSet ? this.plugin.getSetProgress(group.linkedSet, group.cards) : null;
+	if (progress && group.linkedSet) {
+		countsLine.addClass("mtg-set-tile-counts");
+		countsLine.createSpan({ text: counts });
+		countsLine.createSpan({
+			cls: "mtg-set-tile-progress",
+			text: formatSetProgress(progress),
+			attr: { title: describeSetProgress(progress, group.linkedSet) },
+		});
+	} else {
+		countsLine.setText(counts);
+	}
+	const tileValue = textParent.createDiv({
 		cls: "mtg-set-tile-value",
 		text: formatMoney(group.totalValue, this.plugin.settings.priceCurrency),
 	});
+	renderPriceTrend(this.plugin, tileValue, group.cards, this.plugin.settings.priceCurrency);
 
 	// Gallery selection mode: "All Cards" (virtual aggregate) and "Inbox"
 	// (system list) are never selectable — see nonSelectable above.
@@ -493,7 +511,6 @@ export function renderListTile(this: MTGCollectionView, grid: HTMLElement, group
 			return;
 		}
 		this.openListId = group.id;
-		this.lastFocusedFilterKey = null;
 		this.listCardFilterTokens = [];
 		this.listCardFilterDraft = "";
 		this.selectedListCardIds.clear();
@@ -694,6 +711,7 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 					0
 				),
 				coverImage: pickCoverImage(this.plugin.settings.collection, this.plugin.settings.priceCurrency),
+				linkedSet: undefined,
 		  }
 		: groupByList(
 				this.plugin.settings.lists,
@@ -716,7 +734,7 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 	this.bodyEl.addClass("mtg-collection-body-detail");
 	const stickyHeader = this.bodyEl.createDiv({ cls: "mtg-detail-sticky-header" });
 
-	// The "← Back to X" button and the title row now share ONE SINGLE
+	// The back button and the title row now share ONE SINGLE
 	// container (.mtg-detail-header-banner, see styles.css for the full
 	// reasoning) — rebuilt here on every render() like the rest of this
 	// header, no second persistent sticky element to synchronize anymore (see
@@ -734,13 +752,8 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 		headerBanner.addClass("has-cover");
 	}
 
-	const backBtn = headerBanner.createEl("button", {
-		text: "← Back to lists",
-		cls: "mtg-back-btn",
-	});
-	backBtn.addEventListener("click", () => {
+	renderBackButton(headerBanner, "Back to lists", () => {
 		this.openListId = null;
-		this.lastFocusedFilterKey = null;
 		this.listCardFilterTokens = [];
 		this.listCardFilterDraft = "";
 		this.selectedListCardIds.clear();
@@ -770,10 +783,23 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 	} else {
 		titleInfo.createEl("h3", { cls: "mtg-detail-title", text: group.name });
 	}
-	titleInfo.createDiv({
-		cls: "mtg-detail-title-stats",
-		text: `${group.cards.length} unique · ${group.totalQty} cards · ${formatMoney(group.totalValue, this.plugin.settings.priceCurrency)}`,
-	});
+	const { countsLine, valueLine } = renderDetailStats(
+		titleInfo,
+		`${group.cards.length} unique · ${group.totalQty} cards`,
+		formatMoney(group.totalValue, this.plugin.settings.priceCurrency)
+	);
+	renderPriceTrend(this.plugin, valueLine, group.cards, this.plugin.settings.priceCurrency);
+	if (group.linkedSet) {
+		this.plugin.ensureSetProgress([group.linkedSet]);
+		const progress = this.plugin.getSetProgress(group.linkedSet, group.cards);
+		if (progress) {
+			countsLine.createSpan({
+				cls: "mtg-detail-set-progress",
+				text: ` · ${formatSetProgress(progress)}`,
+				attr: { title: describeSetProgress(progress, group.linkedSet) },
+			});
+		}
+	}
 
 	// "+ Add cards"/"Select cards"/"..." used to live on the title row, just
 	// above — moved here, to the right of the search bar, to gain vertical
@@ -813,6 +839,14 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 		}
 		this.render();
 	});
+
+	if (!isVirtual && group.linkedSet) {
+		const missingBtn = actionsRow.createDiv({ cls: "mtg-tile-menu-btn mtg-tile-menu-btn-large mtg-detail-missing-btn" });
+		setIcon(missingBtn, "puzzle");
+		missingBtn.setAttribute("title", "Missing cards");
+		missingBtn.setAttribute("aria-label", "Missing cards");
+		missingBtn.addEventListener("click", () => new MissingCardsModal(this.app, this.plugin, group.id, () => this.render()).open());
+	}
 
 	if (!isVirtual) {
 		const menuBtn = actionsRow.createDiv({ cls: "mtg-tile-menu-btn mtg-tile-menu-btn-large" });
@@ -898,7 +932,8 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 	if (this.lastListDataSignature === dataSignature && this.cachedListCardGroups) {
 		cardGroups = this.cachedListCardGroups;
 	} else {
-		cardGroups = groupAndSortCards(
+		cardGroups = groupAndSortWithTokensLast(
+			group.cards,
 			filteredCards,
 			this.listGroupBy,
 			this.listSortBy,
@@ -1008,6 +1043,14 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 	this.lastRenderedListGroupLabels = cardGroups.filter((g) => g.label).map((g) => g.label);
 
 	visibleGroups.forEach((cardGroup) => {
+		if (cardGroup.isTokens) {
+			renderTokensCountTitle(
+				list,
+				group.cards,
+				filteredCards,
+				this.listCardFilterTokens.length > 0 || this.listCardFilterDraft.length > 0
+			);
+		}
 		const groupRows: HTMLElement[] = [];
 		const isCollapsed = cardGroup.label ? this.listCollapsedGroups.has(cardGroup.label) : false;
 
@@ -1087,6 +1130,10 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 						svgEl.setAttribute("height", "34");
 					}
 				});
+			} else if (cardGroup.languageKey) {
+				// Grouping by language: its flag just before its name.
+				createLanguageIcon(centerEl.createSpan({ cls: "mtg-group-header-icon" }), cardGroup.languageKey);
+				centerEl.createSpan({ cls: "mtg-group-header-label", text: cardGroup.label });
 			} else if (cardGroup.setCodeKey) {
 				// Grouping by set: the set's official symbol, in white, just before its
 				// name.

@@ -4,13 +4,14 @@
 // results, so choosing one is the usual "Add". The recognition (src/recognition/) and the Scryfall lookups are handed in, so a test can play every outcome
 // without the OCR engine; nothing in this file imports the engine's embedded assets.
 
-import type { ScryfallCard } from "../../api/scryfall";
+import { SEARCH_PAGE_SIZE, type ScryfallCard } from "../../api/scryfall";
 import type { Quad } from "../card-finder";
 import type { CatalogueRow } from "../catalogue";
 import { readWithFingerprint, type FingerprintDeps } from "../fingerprint/scan-fingerprint";
+import { preferenceNote } from "../fingerprint/tiles";
 import { photoFromSource, type PhotoSource } from "../photo-input";
 import type { PrintedInfo } from "../printed";
-import { rankPrintings, type PrintingMatch } from "../printing-rank";
+import { NO_PREFERENCE, rankPrintings, type PrintingMatch } from "../printing-rank";
 import type { Proposal } from "../reading";
 import { languageOfCard, type Photo, type RecognitionScanOptions, type ScanResult } from "../scan";
 import { ReaderUnsupportedError } from "../wasm-simd";
@@ -26,8 +27,10 @@ export interface ScanRecognition {
 export interface CardScanDeps {
 	/** Called when the photo has been read, so nothing is built (no engine, no catalogue) before a photo is given. */
 	recognition: () => ScanRecognition;
-	/** Every printing of some English names, newest first (api/scryfall.ts `fetchPrintingsOfNames`); empty when the request fails. */
-	lookupPrintings: (names: string[]) => Promise<ScryfallCard[]>;
+	/** Every printing of some English names, newest first, or only those of some sets (api/scryfall.ts `fetchPrintingsOfNames`); empty when the request fails. */
+	lookupPrintings: (names: string[], sets?: string[]) => Promise<ScryfallCard[]>;
+	/** The codes of the sets the person's search asks for: among editions nothing read on the card (or in its picture) tells apart, theirs go first. */
+	preferredSets?: ReadonlySet<string>;
 	/** The printing with a set code and a collector number, what the card itself prints (`fetchPrintingBySetAndNumber`); null when there is none. */
 	lookupExact: (set: string, collectorNumber: string) => Promise<ScryfallCard | null>;
 	/** The cards of some English names, keyed by the lower-cased name asked for (`fetchCardsByName`): the way back when the printings cannot be fetched. */
@@ -109,6 +112,8 @@ export function buildScanCards(
 	cornerOnly = false,
 	/** the reader was not sure of the title (the plan ran out with too little evidence): the cards are its best guess, not a reading */
 	weak = false,
+	/** the codes of the sets the person's search asks for */
+	preferred: ReadonlySet<string> = NO_PREFERENCE,
 ): ScanCards {
 	const names = proposals.map((p) => rows[p.owner]?.english ?? "");
 	const proposalIndex = new Map<string, number>();
@@ -128,7 +133,7 @@ export function buildScanCards(
 		seen.add(card.id);
 		candidates.push(card);
 	}
-	const { ordered, best } = rankPrintings(candidates, proposalOf, printed);
+	const { ordered, best, preferenceChose } = rankPrintings(candidates, proposalOf, printed, preferred);
 	if (demoted && !seen.has(demoted.id)) ordered.push(demoted);
 	const cards = ordered.slice(0, MAX_SHOWN_PRINTINGS).map((card): ScryfallCard => {
 		const proposal = proposals[proposalOf(card)];
@@ -141,7 +146,19 @@ export function buildScanCards(
 	});
 	// the first tile is a card the title did not propose, found by the corner alone
 	const byCornerAlone = best === "exact" && cards.length > 0 && proposalOf(cards[0]) === names.length;
-	return { cards, note: noteFor(best, cards, printed, byCornerAlone, proposals.length === 0, cornerOnly, weak), match: best };
+	// the card's own set and number say enough by themselves, whatever settled a tie behind them
+	const note =
+		preferenceChose && best !== "exact"
+			? noteWithPreference(best, cards[0], printed, weak)
+			: noteFor(best, cards, printed, byCornerAlone, proposals.length === 0, cornerOnly, weak);
+	return { cards, note, match: best };
+}
+
+/** The note when the sets of the person's search chose the first edition: why it leads, after what was read when that matters more. Short, as in fingerprint/tiles.ts. */
+function noteWithPreference(match: PrintingMatch, first: ScryfallCard, printed: PrintedInfo | null, weak: boolean): string {
+	if (match === "number") return `Number ${printed?.number} matches. ${preferenceNote(first)}`;
+	if (match === "close") return `Number looked like ${printed?.number}. ${preferenceNote(first)}`;
+	return weak ? `Partly read: check it. ${preferenceNote(first)}` : `${preferenceNote(first)} Check your card.`;
 }
 
 function noteFor(match: PrintingMatch, cards: readonly ScryfallCard[], printed: PrintedInfo | null, byCornerAlone: boolean, noTitle: boolean, cornerOnly: boolean, weak: boolean): string {
@@ -318,7 +335,7 @@ export function startCardScan(panelEl: HTMLElement, file: PhotoSource, deps: Car
 			}
 			if (deps.fingerprint) {
 				// the card's artwork looked up in the base first (about a second); the printings that carry it are the tiles. Nothing found (no base, no card seen, nothing close): the title is read, as before.
-				const found = await readWithFingerprint(photo, deps.fingerprint, { signal: controller.signal, onStatus: setStatus, onProgress: setProgress, onQuad: showOutline });
+				const found = await readWithFingerprint(photo, deps.fingerprint, { signal: controller.signal, onStatus: setStatus, onProgress: setProgress, onQuad: showOutline, preferredSets: deps.preferredSets });
 				if (controller.signal.aborted) return cancelled();
 				if (found) {
 					setProgress(1);
@@ -361,14 +378,18 @@ export function startCardScan(panelEl: HTMLElement, file: PhotoSource, deps: Car
 			setProgress(1);
 			setStatus("Looking up the editions…");
 			const names = proposals.map((p) => rows[p.owner].english);
-			const [printings, exact] = await Promise.all([
+			const [firstPage, exact] = await Promise.all([
 				names.length > 0 ? deps.lookupPrintings(names) : Promise.resolve([] as ScryfallCard[]),
 				lookupSet !== null && printed?.number ? withTimeout(exactOnce(lookupSet, printed.number), exactTimeoutMs, null) : Promise.resolve(null),
 			]);
+			// a name with more printings than a page (a basic land has hundreds): the editions of the search's sets may not be on it, so they are asked for by themselves
+			const preferred = Array.from(deps.preferredSets ?? []);
+			const ofThoseSets = preferred.length > 0 && firstPage.length >= SEARCH_PAGE_SIZE ? await deps.lookupPrintings(names, preferred) : [];
+			const printings = [...firstPage, ...ofThoseSets];
 			// the printings could not be fetched: the card's default printing by name, as before, rather than nothing
 			const fallback = names.length > 0 && printings.length === 0 ? Array.from((await deps.lookupCards(names)).values()) : [];
 			if (controller.signal.aborted) return cancelled();
-			const shown = buildScanCards(proposals, rows, [...printings, ...fallback], exact, printed, result.shortcut === "corner-only", result.decision === null);
+			const shown = buildScanCards(proposals, rows, [...printings, ...fallback], exact, printed, result.shortcut === "corner-only", result.decision === null, deps.preferredSets);
 			if (shown.cards.length === 0) return fail(proposals.length === 0 ? "unreadable" : "unknown-cards");
 			return { kind: "cards", cards: shown.cards, note: shown.note, match: shown.match };
 		} catch (e) {

@@ -2,6 +2,7 @@ import { App, Modal, setIcon } from "obsidian";
 import type MTGCollectionPlugin from "../plugin";
 import type { MTGCollectionView } from "../view";
 import {
+	artworkUrl,
 	CollectionCard,
 	isAlphaSet,
 	CONDITIONS,
@@ -29,6 +30,7 @@ import {
 	arrangePanelForArt,
 	renderArtCredit,
 } from "../ui/card-detail-fx";
+import { applyCardWindowLayout, watchCardWindowLayout } from "../ui/card-window-layout";
 import { openPickerMenu } from "../ui/picker-menu";
 import { addFullCardButton, resolveFullCardUrl } from "../ui/full-card-view";
 import { createConditionIcon, createLanguageIcon, createFlagImg } from "../ui/option-icons";
@@ -80,6 +82,7 @@ export class CardDetailModal extends Modal {
 	// transition starts, not necessarily once it is visually finished.
 	private navAnimating = false;
 	private bg = new BackgroundCrossfader();
+	private stopWatchingLayout: (() => void) | null = null;
 	// Active tile of the "Copies in Lists" carousel (see
 	// renderCopiesInListsBox) — captured so that refreshQuantityAndPrice can
 	// touch up its "Nx · price" directly, in addition to the stepper and the
@@ -172,6 +175,11 @@ export class CardDetailModal extends Modal {
 		// Opening fade + zoom, shared by all of the plugin's modals — see
 		// modal-animation.ts.
 		applyModalOpenAnimation(this);
+		// A tablet turned while the window is open takes the other layout; the backdrop is of another kind in each (card-window-layout.ts).
+		this.stopWatchingLayout = watchCardWindowLayout(this.modalEl, () => {
+			this.bg.clear();
+			this.draw();
+		});
 		// A printed name that arrives while the window is open (a language just chosen whose name was not known yet).
 		this.stopWatchingNames = this.plugin.onPrintedNamesLearned(() => this.refreshNavName());
 		this.draw();
@@ -220,6 +228,8 @@ export class CardDetailModal extends Modal {
 
 	draw() {
 		const { contentEl } = this;
+		// Full screen or floating, for the stylesheet (card-window-layout.ts).
+		applyCardWindowLayout(this.modalEl);
 		// We preserve the background layer (see BackgroundCrossfader): only a
 		// selective clearing (not contentEl.empty()) allows the cross-fade between
 		// two illustrations during previous/next navigation.
@@ -240,7 +250,7 @@ export class CardDetailModal extends Modal {
 		// Blurred background: the artwork alone (art crop), not the whole card
 		// with its frame/text — more immersive and readable once blurred.
 		if (this.card.artCropUrl) {
-			this.bg.update(contentEl, this.card.artCropUrl);
+			this.bg.update(contentEl, artworkUrl(this.card));
 		} else {
 			this.bg.clear();
 		}
@@ -476,9 +486,9 @@ export class CardDetailModal extends Modal {
 		const tilt = imageWrap.createDiv({ cls: "mtg-card-detail-tilt" });
 		const bannerImg = tilt.createEl("img", {
 			cls: "mtg-card-detail-image",
-			attr: { src: artMode ? this.card.artCropUrl : this.plugin.cardDisplayImage(this.card) },
+			attr: { src: artMode ? artworkUrl(this.card) : this.plugin.cardDisplayImage(this.card) },
 		});
-		if (artMode) holdPreviousBanner(contentEl, tilt, bannerImg, this.card.artCropUrl);
+		if (artMode) holdPreviousBanner(contentEl, tilt, bannerImg, artworkUrl(this.card));
 		if (finishHasFoilLook(this.card.finish)) {
 			// Etched doesn't scatter light like foiled/surged — its ambient halo stays
 			// neutral/silvery (mtg-foil-overlay-etched) rather than the rainbow
@@ -1074,6 +1084,7 @@ export class CardDetailModal extends Modal {
 	}
 
 	onClose() {
+		this.stopWatchingLayout?.();
 		this.stopWatchingNames?.();
 		if (this.textPrefetchTimeout != null) window.clearTimeout(this.textPrefetchTimeout);
 		this.contentEl.empty();

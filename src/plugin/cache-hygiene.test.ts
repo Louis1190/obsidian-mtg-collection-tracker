@@ -42,10 +42,15 @@ describe("REGENERABLE_CACHE_FILES", () => {
 			"cardmarket-id-cache.json",
 			"icon-cache.json",
 			"legalities-cache.json",
+			"price-summary-cards.bin",
+			"price-summary-eur.bin",
+			"price-summary-usd.bin",
 			"print-languages-cache.json",
 			"printed-images-cache.json",
 			"printed-names-cache.json",
 			"scryfall-immutable-cache.json",
+			"set-outlines-cache.json",
+			"set-sizes-cache.json",
 		]);
 		expect(cacheHygiene.REGENERABLE_CACHE_FILES.has("data.json")).toBe(false);
 	});

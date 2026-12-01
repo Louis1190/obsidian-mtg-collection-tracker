@@ -2,6 +2,7 @@ import { App, Modal, Notice, setIcon } from "obsidian";
 import type MTGCollectionPlugin from "../plugin";
 import type { MTGCollectionView } from "../view";
 import {
+	artworkUrl,
 	WantlistCard,
 	isAlphaSet,
 	finishHasFoilLook,
@@ -25,6 +26,7 @@ import {
 	arrangePanelForArt,
 	renderArtCredit,
 } from "../ui/card-detail-fx";
+import { applyCardWindowLayout, watchCardWindowLayout } from "../ui/card-window-layout";
 import { applySvgColor, getRarityColor } from "../api/scryfall";
 import { formatCardPrice, toDeckPricedCard } from "../core/price";
 import { ChangePrintingModal } from "./change-printing-modal";
@@ -66,6 +68,7 @@ export class WantlistCardDetailModal extends Modal {
 	// transition starts, not necessarily once it is visually finished.
 	private navAnimating = false;
 	private bg = new BackgroundCrossfader();
+	private stopWatchingLayout: (() => void) | null = null;
 	// See CardDetailModal.copiesActiveTileMetaEl — same fix, same reason.
 	private copiesActiveTileMetaEl: HTMLElement | null = null;
 	// See CardDetailModal.legalFormatsShownFor — same fix, same reason.
@@ -108,6 +111,11 @@ export class WantlistCardDetailModal extends Modal {
 		// Opening fade + zoom, shared by all of the plugin's modals — see
 		// modal-animation.ts.
 		applyModalOpenAnimation(this);
+		// A tablet turned while the window is open takes the other layout; the backdrop is of another kind in each (card-window-layout.ts).
+		this.stopWatchingLayout = watchCardWindowLayout(this.modalEl, () => {
+			this.bg.clear();
+			this.draw();
+		});
 		this.draw();
 	}
 
@@ -136,6 +144,8 @@ export class WantlistCardDetailModal extends Modal {
 
 	draw() {
 		const { contentEl } = this;
+		// Full screen or floating, for the stylesheet (card-window-layout.ts).
+		applyCardWindowLayout(this.modalEl);
 		// We preserve the background layer (see BackgroundCrossfader): only a
 		// selective clearing (not contentEl.empty()) allows the cross-fade between
 		// two illustrations during previous/next navigation.
@@ -149,7 +159,7 @@ export class WantlistCardDetailModal extends Modal {
 		ensureCloseButton(contentEl, () => this.close());
 
 		if (this.card.artCropUrl) {
-			this.bg.update(contentEl, this.card.artCropUrl);
+			this.bg.update(contentEl, artworkUrl(this.card));
 		} else {
 			this.bg.clear();
 		}
@@ -240,9 +250,9 @@ export class WantlistCardDetailModal extends Modal {
 		const tilt = imageWrap.createDiv({ cls: "mtg-card-detail-tilt" });
 		const bannerImg = tilt.createEl("img", {
 			cls: "mtg-card-detail-image",
-			attr: { src: artMode ? this.card.artCropUrl : this.card.imageUrl },
+			attr: { src: artMode ? artworkUrl(this.card) : this.card.imageUrl },
 		});
-		if (artMode) holdPreviousBanner(contentEl, tilt, bannerImg, this.card.artCropUrl);
+		if (artMode) holdPreviousBanner(contentEl, tilt, bannerImg, artworkUrl(this.card));
 		if (finishHasFoilLook(this.card.finish)) {
 			// Etched doesn't scatter light like foiled/surged — its ambient halo stays
 			// neutral/silvery (mtg-foil-overlay-etched) rather than the rainbow
@@ -655,6 +665,7 @@ export class WantlistCardDetailModal extends Modal {
 	}
 
 	onClose() {
+		this.stopWatchingLayout?.();
 		if (this.textPrefetchTimeout != null) window.clearTimeout(this.textPrefetchTimeout);
 		this.contentEl.empty();
 	}

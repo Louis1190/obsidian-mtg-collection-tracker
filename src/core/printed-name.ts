@@ -1,4 +1,5 @@
 import { LANGUAGES } from "./card-model";
+import { pictureUrls, type ScryfallImageUris } from "./scryfall-images";
 
 /* -------------------------------------------------------------------------- */
 /*  The name a copy is printed with, in its own language                      */
@@ -81,11 +82,11 @@ const REAL_SCAN_STATUSES = new Set(["highres_scan", "lowres"]);
 
 export function printedImageFromBody(body: unknown): string {
 	const card = body as
-		| { image_status?: unknown; image_uris?: { normal?: unknown }; card_faces?: { image_uris?: { normal?: unknown } }[] }
+		| { image_status?: unknown; image_uris?: ScryfallImageUris; card_faces?: { image_uris?: ScryfallImageUris }[] }
 		| null
 		| undefined;
 	if (!card || typeof card.image_status !== "string" || !REAL_SCAN_STATUSES.has(card.image_status)) return "";
-	const url = card.image_uris?.normal ?? card.card_faces?.[0]?.image_uris?.normal;
+	const url = pictureUrls(card.image_uris).full ?? pictureUrls(card.card_faces?.[0]?.image_uris).full;
 	// https only, like every picture the plugin fetches ahead (isFetchableImageUrl): an address taken from an answer is not trusted further.
 	return typeof url === "string" && url.startsWith("https://") ? url : "";
 }

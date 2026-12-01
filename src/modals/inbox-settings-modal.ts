@@ -6,7 +6,7 @@ import type { MTGCollectionView } from "../view";
 import { renderConfirmScreen } from "./entity-settings-screens";
 import {
 	addSectionTitle,
-	createWrapRow,
+	createActionGrid,
 	addActionButton,
 	addIoButtons,
 	addMergeDuplicatesButton,
@@ -20,11 +20,11 @@ import {
 // MTGCollectionView.renderListTile) — its own modal rather than one more
 // branch in ListSettingsModal: explicitly requested ("not the 'List Settings'
 // window... but 'Inbox settings'"). Modeled on ListSettingsModal (explicitly
-// requested, "copy List settings") — same full-width button rows, same
+// requested, "copy List settings") — same grid of action buttons, same
 // Copy/Move flow via CopyCardModal, same "Clear list?" confirmation screen,
 // same Export/Copy to clipboard/Import row — MINUS two things, explicitly
 // requested:
-// - the "Display settings" section (Choose cover image / Choose icon);
+// - the "Display settings" section (Cover image / Icon);
 // - the "Merge lists" action (Merge duplicates stays, only that action is
 //   excluded).
 // Two other exclusions do NOT come from the request but from the safeguard
@@ -127,6 +127,9 @@ export class InboxSettingsModal extends Modal {
 		// Round close cross + hiding of Obsidian's native cross, shared by all of
 		// the plugin's modals — see modal-animation.ts.
 		addModalCloseButton(this);
+		// Full screen and two buttons per row on a phone (styles.css), for the four settings windows only: other windows
+		// share .mtg-list-actions-modal.
+		this.modalEl.addClass("mtg-entity-settings-modal");
 		this.draw();
 	}
 
@@ -174,10 +177,10 @@ export class InboxSettingsModal extends Modal {
 		addSectionTitle(contentEl, "Actions");
 
 		// The 7 "Actions" buttons all live in ONE grid container (3-3-1) rather than 3 separate rows bounded to 3
-		// cells (see createWrapRow): explicitly reported via screenshot ("I'd like the buttons to 'wrap' naturally").
+		// cells (see createActionGrid): explicitly reported via screenshot ("I'd like the buttons to 'wrap' naturally").
 		// No "Merge with another list" nor Delete/Rename/Display settings: Inbox is a deliberately reduced variant of
 		// ListSettingsModal.
-		const actionsRow = createWrapRow(contentEl);
+		const actionsRow = createActionGrid(contentEl);
 		// Copy / Move: Inbox is a normal list for these two operations.
 		addCopyMoveButtons(actionsRow, {
 			app: this.app,

@@ -7,7 +7,7 @@ import type { CollectionCard, WantlistCard } from "../core/card-model";
 import type { CardbaseMover, CardbaseMoverPeriod, CardbaseVendor } from "../api/cardbase";
 import { CARDBASE_VENDOR_LABELS, CARDBASE_FINISH_LABELS } from "../api/cardbase";
 import { convertUsdEur } from "../api/frankfurter";
-import type { ScryfallImmutableSnapshot } from "../api/scryfall";
+import { getImageUrl, type ScryfallImmutableSnapshot } from "../api/scryfall";
 import {
 	selectDisplayMovers,
 	getMoversAgeDays,
@@ -18,7 +18,15 @@ import {
 	getMoverPriceDisplay,
 } from "../core/market-movers";
 import type { MoverConvert } from "../core/market-movers";
-import { computeColorBreakdown, computeRarityBreakdown, getDeckSizeStatus } from "../core/deck-stats";
+import { getDeckSizeStatus } from "../core/deck-stats";
+import {
+	availableBreakdowns,
+	BREAKDOWN_TABS,
+	computeBreakdown,
+	formatMoneyCompact,
+	type BreakdownKey,
+	type BreakdownMode,
+} from "../core/breakdowns";
 import { renderColorPieChart } from "../ui/deck-stats-fx";
 import { PRICE_HISTORY_SOURCES, openExternalUrl } from "../ui/card-detail-fx";
 import { NewDeckModal, NewWantlistModal } from "../modals/new-entity-modals";
@@ -95,9 +103,11 @@ function makeHomeBlock(container: HTMLElement, icon: string, title: string, opts
 // share one height while they sit side by side (styles.css,
 // .mtg-home-section-equal): "heights" and nothing else (Insights), or "fill",
 // which also has each block's body fill it and its button sit at the bottom
-// (Overview, .mtg-home-section-fill).
-function makeHomeSection(container: HTMLElement, title: string, equalHeights?: "heights" | "fill"): HTMLElement {
+// (Overview, .mtg-home-section-fill). `fullWidthOnNarrowTablet` gives each block the whole width on a tablet too narrow
+// for two (an iPad in portrait; styles.css, .mtg-home-section-wide-blocks).
+function makeHomeSection(container: HTMLElement, title: string, equalHeights?: "heights" | "fill", fullWidthOnNarrowTablet = false): HTMLElement {
 	const section = container.createDiv({ cls: "mtg-home-section" });
+	if (fullWidthOnNarrowTablet) section.addClass("mtg-home-section-wide-blocks");
 	if (equalHeights) section.addClass("mtg-home-section-equal");
 	if (equalHeights === "fill") section.addClass("mtg-home-section-fill");
 	section.createEl("h4", { cls: "mtg-home-section-title", text: title });
@@ -114,7 +124,7 @@ export function renderHomeSection(this: MTGCollectionView) {
 	// still built by the same renderHomeRecentCarousel (see its own
 	// comment below), just handed this section's grid instead of a
 	// top-level one now that Home has 3 named sections, not one flat grid.
-	const recentGrid = makeHomeSection(container, "Recently added");
+	const recentGrid = makeHomeSection(container, "Recently added", undefined, true);
 	this.renderHomeRecentCarousel(recentGrid, {
 		icon: "layers",
 		title: "Collection",
@@ -136,7 +146,10 @@ export function renderHomeSection(this: MTGCollectionView) {
 		action: { label: "Add cards", onClick: () => this.openAddWantlistCardsModalWithListPicker() },
 	});
 
-	const insightsGrid = makeHomeSection(container, "Insights", "heights");
+	const insightsGrid = makeHomeSection(container, "Insights", "heights", true);
+	// Half the width each, two columns at most (CSS, `.mtg-home-halves`): the blocks are few and large
+	// (a curve, a card carousel, a chart and its table), so a third or a quarter of a wide pane squeezes them for nothing.
+	insightsGrid.addClass("mtg-home-halves");
 	const currency = this.plugin.settings.priceCurrency;
 	this.renderHomeValueHistory(insightsGrid);
 	this.renderHomeRecentCarousel(insightsGrid, {
@@ -148,8 +161,7 @@ export function renderHomeSection(this: MTGCollectionView) {
 		onOpenCard: (id) => this.openCollectionCardDetailById(id),
 		emptyText: "No priced cards in your collection yet.",
 	});
-	this.renderHomeColorBreakdown(insightsGrid);
-	this.renderHomeRarityBreakdown(insightsGrid);
+	this.renderHomeBreakdown(insightsGrid);
 	this.renderHomeDecksToFinish(insightsGrid);
 
 	this.renderHomeMarketTrends(container);
@@ -508,7 +520,7 @@ export function renderHomeMarketTrends(this: MTGCollectionView, container: HTMLE
 		const owned = ownedEntryByKey.get(key) ?? ownedEntryByPrinting.get(mover.scryfallId);
 		const rowEl = parent.createDiv({ cls: "mtg-home-trends-row" });
 
-		const imageUrl = snapshot?.image_uris?.normal ?? snapshot?.card_faces?.[0]?.image_uris?.normal ?? "";
+		const imageUrl = snapshot ? getImageUrl(snapshot) : "";
 		// cardbase's own finish enum ("normal"/"foil"/"etched"), not this
 		// plugin's Finish type — finishHasFoilLook doesn't apply here, so a
 		// plain boolean instead of misusing/adapting that helper for 2 values.
@@ -776,21 +788,68 @@ export function renderHomeValueHistory(this: MTGCollectionView, container: HTMLE
 	draw();
 }
 
-// "By Color"/"By Rarity" (2026-09-23) — both scoped to `settings.collection`
-// only (not Decks/Wantlist too): matches how the rest of "Insights"/
-// Overview already scope "your collection" numbers, and avoids double-
-// counting or needing to decide how to treat a wanted-but-unowned deck
-// card (see DeckCard.owned). renderColorPieChart already handles an empty
-// input on its own ("No cards to break down yet."), so neither of these
-// needs its own empty-state branch.
-export function renderHomeColorBreakdown(this: MTGCollectionView, container: HTMLElement) {
-	const body = makeHomeBlock(container, "palette", "By color");
-	renderColorPieChart(body, computeColorBreakdown(this.plugin.settings.collection), false);
-}
+export function renderHomeBreakdown(this: MTGCollectionView, container: HTMLElement) {
+	const currency = this.plugin.settings.priceCurrency;
+	const cards = this.plugin.settings.collection;
+	const body = makeHomeBlock(container, "palette", "Breakdown");
 
-export function renderHomeRarityBreakdown(this: MTGCollectionView, container: HTMLElement) {
-	const body = makeHomeBlock(container, "gem", "By rarity");
-	renderColorPieChart(body, computeRarityBreakdown(this.plugin.settings.collection), false);
+	const tabs = availableBreakdowns(cards);
+	let active: BreakdownKey = tabs.includes(this.homeBreakdownTab) ? this.homeBreakdownTab : "color";
+	let mode: BreakdownMode = this.homeBreakdownMode;
+
+	const controls = body.createDiv({ cls: "mtg-home-breakdown-controls" });
+	const tabsEl = controls.createDiv({ cls: "mtg-home-breakdown-tabs mtg-home-trends-period-tabs" });
+	const modeEl = controls.createDiv({ cls: "mtg-home-breakdown-mode mtg-home-trends-period-tabs" });
+	const chartEl = body.createDiv({ cls: "mtg-home-breakdown-chart" });
+	const tabButtons = new Map<BreakdownKey, HTMLElement>();
+	const modeButtons = new Map<BreakdownMode, HTMLElement>();
+	// Counted in cards: a cut by value only drops slices (those with nothing priced), it never adds one.
+	const legendRows = Math.max(...tabs.map((key) => computeBreakdown(key, cards).length));
+	const table = { percentColumn: true, legendRows };
+
+	const draw = () => {
+		chartEl.empty();
+		const label = (BREAKDOWN_TABS.find((t) => t.key === active) ?? BREAKDOWN_TABS[0]).label;
+		if (mode === "value") {
+			const slices = computeBreakdown(active, cards, (c) => cardValue(c, currency));
+			const total = slices.reduce((sum, s) => sum + s.count, 0);
+			renderColorPieChart(chartEl, slices, false, {
+				...table,
+				ariaLabel: `${label} breakdown by value`,
+				formatAmount: (amount) => formatMoney(amount, currency),
+				centre: { value: formatMoneyCompact(total, currency), unit: "value" },
+				emptyText: "No priced cards to break down yet.",
+			});
+		} else {
+			renderColorPieChart(chartEl, computeBreakdown(active, cards), false, { ...table, ariaLabel: `${label} breakdown` });
+		}
+	};
+
+	for (const tab of BREAKDOWN_TABS.filter((t) => tabs.includes(t.key))) {
+		const btn = tabsEl.createEl("button", { cls: "mtg-home-trends-period-btn", text: tab.label });
+		btn.toggleClass("is-active", tab.key === active);
+		tabButtons.set(tab.key, btn);
+		btn.addEventListener("click", () => {
+			if (active === tab.key) return;
+			active = tab.key;
+			this.homeBreakdownTab = tab.key;
+			tabButtons.forEach((el, key) => el.toggleClass("is-active", key === tab.key));
+			draw();
+		});
+	}
+	for (const [value, text] of [["cards", "Cards"], ["value", "Value"]] as [BreakdownMode, string][]) {
+		const btn = modeEl.createEl("button", { cls: "mtg-home-trends-period-btn", text });
+		btn.toggleClass("is-active", value === mode);
+		modeButtons.set(value, btn);
+		btn.addEventListener("click", () => {
+			if (mode === value) return;
+			mode = value;
+			this.homeBreakdownMode = value;
+			modeButtons.forEach((el, key) => el.toggleClass("is-active", key === value));
+			draw();
+		});
+	}
+	draw();
 }
 
 const HOME_DECKS_TO_FINISH_LIMIT = 5;

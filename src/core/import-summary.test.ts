@@ -15,4 +15,14 @@ describe("formatImportSummary", () => {
 		expect(formatImportSummary(60, undefined, 0, "not found")).toBe("60 added");
 		expect(formatImportSummary(58, undefined, 2, "not found")).toBe("58 added, 2 not found");
 	});
+
+	it("says in how many lists the cards went when the file chose them, in the singular for one", () => {
+		expect(formatImportSummary(3393, 0, 0, "not found", 95)).toBe("3393 added in 95 lists, 0 updated");
+		expect(formatImportSummary(59, 2, 1, "not found", 1)).toBe("59 added in 1 list, 2 updated, 1 not found");
+		expect(formatImportSummary(5, 0, 0, "not found", 0)).toBe("5 added in 0 lists, 0 updated");
+	});
+
+	it("says nothing about lists when the import went to a list the person chose", () => {
+		expect(formatImportSummary(12, 3, 0, "not found", undefined)).toBe("12 added, 3 updated");
+	});
 });

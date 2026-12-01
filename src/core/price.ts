@@ -1,6 +1,6 @@
-import { CollectionCard, WantlistCard, Finish } from "./card-model";
+import { artworkUrl, CollectionCard, WantlistCard, Finish } from "./card-model";
 import type { ScryfallCard } from "../api/scryfall";
-import type { CollectionList, Wantlist, ListIcon } from "./data-model";
+import type { CollectionList, LinkedSet, Wantlist, ListIcon } from "./data-model";
 import { LEGALITY_SEARCH_FORMATS } from "./card-search";
 
 export interface ListGroup {
@@ -13,11 +13,13 @@ export interface ListGroup {
 	// See CollectionList.listIcon (data-model.ts) — a simple pass-through,
 	// never resolved here (this module has no access to Scryfall/the plugin).
 	icon?: ListIcon;
+	// CollectionList.linkedSet, the same kind of pass-through.
+	linkedSet?: LinkedSet;
 }
 
 // The three price "sources" actually available at Scryfall (see
 // discussion: Scryfall exposes only one figure per currency/finish, unlike
-// services such as Delver Lens that aggregate several sources per currency
+// services that aggregate several sources per currency
 // - TCGPlayer Low/Mid/High, CardKingdom, etc.).
 export type PriceCurrency = "usd" | "eur";
 
@@ -164,6 +166,9 @@ export function formatScryfallPrice(card: ScryfallCard, currency: PriceCurrency)
 	return `${CURRENCY_LABELS[currency].symbol}${raw}`;
 }
 
+// The picture a tile or a banner takes from a card: its artwork, else the whole card.
+const coverOf = (card: { artCropUrl: string; imageUrl: string }): string => artworkUrl(card) || card.imageUrl;
+
 // Cover rule of a list: empty -> no image, 1 card -> its artwork, 2 or more
 // cards -> the artwork of the most expensive card (unit price). The artwork
 // alone (art_crop) is used rather than the whole card scan, much better
@@ -179,7 +184,7 @@ export function pickCoverImage(
 	currency: PriceCurrency
 ): string {
 	if (cards.length === 0) return "";
-	if (cards.length === 1) return cards[0].artCropUrl || cards[0].imageUrl;
+	if (cards.length === 1) return coverOf(cards[0]);
 	let mostExpensive = cards[0];
 	let topPrice = getCardPriceNumber(mostExpensive, currency);
 	for (let i = 1; i < cards.length; i++) {
@@ -189,11 +194,11 @@ export function pickCoverImage(
 			topPrice = price;
 		}
 	}
-	return mostExpensive.artCropUrl || mostExpensive.imageUrl || cards[0].artCropUrl || cards[0].imageUrl;
+	return coverOf(mostExpensive) || coverOf(cards[0]);
 }
 
 // Same rule as pickCoverImage above, except that a manual choice
-// (CollectionList.coverCardId, ListSettingsModal's "Choose cover image")
+// (CollectionList.coverCardId, ListSettingsModal's "Cover image")
 // wins if it still points to a card actually present in the list —
 // otherwise (card moved/deleted since) silent fallback to the usual
 // auto-selection rather than a broken image or an exception.
@@ -204,7 +209,7 @@ export function resolveCoverImage(
 ): string {
 	if (coverCardId) {
 		const chosen = cards.find((c) => c.id === coverCardId);
-		if (chosen) return chosen.artCropUrl || chosen.imageUrl;
+		if (chosen) return coverOf(chosen);
 	}
 	return pickCoverImage(cards, currency);
 }
@@ -230,11 +235,11 @@ export function pickDeckCoverImage(
 	if (cards.length === 0) return "";
 	const commander = cards.find((c) => c.deckFunctionOverride === "Commander");
 	const chosen = commander ?? cards[0];
-	return chosen.artCropUrl || chosen.imageUrl;
+	return coverOf(chosen);
 }
 
 // Same principle as resolveCoverImage above — a manual choice
-// (Deck.coverCardId, DeckSettingsModal's "Choose cover image") wins if it
+// (Deck.coverCardId, DeckSettingsModal's "Cover image") wins if it
 // still points to a card actually present in the deck, identified by
 // scryfallId (DeckCard has no id field of its own) rather than by id as for
 // a list.
@@ -244,7 +249,7 @@ export function resolveDeckCoverImage(
 ): string {
 	if (coverCardId) {
 		const chosen = cards.find((c) => c.scryfallId === coverCardId);
-		if (chosen) return chosen.artCropUrl || chosen.imageUrl;
+		if (chosen) return coverOf(chosen);
 	}
 	return pickDeckCoverImage(cards);
 }
@@ -265,6 +270,7 @@ export function groupByList(
 				totalValue: cards.reduce((s, c) => s + cardValue(c, currency), 0),
 				coverImage: resolveCoverImage(cards, currency, list.coverCardId),
 				icon: list.listIcon,
+				linkedSet: list.linkedSet,
 			};
 		})
 		.sort((a, b) => a.name.localeCompare(b.name));

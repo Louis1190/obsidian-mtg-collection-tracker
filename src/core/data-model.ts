@@ -7,7 +7,7 @@ import type { CardImageMode, CardNameMode } from "./printed-name";
 import type { CardbaseMoverPeriod, CardbaseVendor } from "../api/cardbase";
 
 // Pictogram displayed to the left of a list's name (ListSettingsModal,
-// "Choose icon") — either a mana symbol (value = a letter W/U/B/R/G/C, see
+// "Icon") — either a mana symbol (value = a letter W/U/B/R/G/C, see
 // MTGCollectionPlugin.getManaSymbolSvg), or the symbol of a specific set
 // (value = its code, see MTGCollectionPlugin.getSetIconSvg). Only one at a
 // time: no array of multiple colors for this first version, deliberately
@@ -15,6 +15,15 @@ import type { CardbaseMoverPeriod, CardbaseVendor } from "../api/cardbase";
 export interface ListIcon {
 	kind: "mana" | "set";
 	value: string;
+}
+
+// The set a list is about (see core/set-link.ts). The name is kept with the code so that it can be shown without
+// Scryfall's set list, which may not be loaded (offline, or its cache expired).
+export interface LinkedSet {
+	code: string;
+	name: string;
+	// The list counts every card of the set (extended art, showcase…) and not its base set alone. Absent = the base set.
+	includeVariants?: boolean;
 }
 
 export interface CollectionList {
@@ -32,7 +41,7 @@ export interface CollectionList {
 	// — no other list must ever carry this flag (healInboxes removes the extra one a sync
 	// merge can bring in, see there).
 	isInbox?: boolean;
-	// Cover image chosen manually (ListSettingsModal, "Choose cover image") — the
+	// Cover image chosen manually (ListSettingsModal, "Cover image") — the
 	// id of a CollectionCard of THIS list. Absent by default (automatic choice,
 	// see pickCoverImage/groupByList in price.ts, core/); silently ignored if the
 	// targeted card has since been deleted/moved, rather than keeping a dead
@@ -40,6 +49,9 @@ export interface CollectionList {
 	coverCardId?: string;
 	// See ListIcon above. Absent by default (no pictogram).
 	listIcon?: ListIcon;
+	// The set this list collects, chosen when it is created or in its settings. Absent by default. It limits nothing:
+	// cards of other sets can be in the list. "Add cards" opened from the list starts on this set. Never on Inbox.
+	linkedSet?: LinkedSet;
 }
 
 export interface Wantlist {
@@ -54,13 +66,13 @@ export interface Wantlist {
 	// bulkDeleteWantlists/mergeWantlists). No other wantlist must carry this flag.
 	isInbox?: boolean;
 	// Same field/same reasoning as CollectionList.coverCardId above, on the
-	// wantlist side (WantlistSettingsModal, "Choose cover image") — the id of
+	// wantlist side (WantlistSettingsModal, "Cover image") — the id of
 	// a WantlistCard of THIS wantlist. See resolveCoverImage/groupByWantlist
 	// (price.ts).
 	coverCardId?: string;
 	// See ListIcon above. Same field/same reasoning as
 	// CollectionList.listIcon, on the wantlist side (WantlistSettingsModal,
-	// "Choose icon").
+	// "Icon").
 	listIcon?: ListIcon;
 }
 
@@ -247,6 +259,9 @@ export interface DeckSourceCard {
 	artist: string;
 	colors: string[];
 	keywords: string[];
+	// How many copies the source row holds: every one of them goes into the deck (a list's "Copy/Move to a deck"
+	// used to add 1 whatever the row held, so a 128-card list became 90 cards).
+	count: number;
 	borderColor?: string;
 	frame?: string;
 	frameEffects?: string[];
@@ -288,7 +303,7 @@ export interface Deck {
 	// format) — enables neither the format display nor the per-card legality
 	// badge (see deckLegalityBadge, card-search.ts).
 	format?: string;
-	// "Choose cover image"/"Choose icon" (DeckSettingsModal, harmonized with
+	// "Cover image"/"Icon" (DeckSettingsModal, harmonized with
 	// ListSettingsModal — see CollectionList.coverCardId/listIcon above for
 	// the full reasoning, transposed as is). coverCardId identifies a DeckCard
 	// by scryfallId rather than by id: DeckCard has no id field of its own
@@ -392,6 +407,11 @@ export interface MTGCollectionSettings {
 	wantlistSortReverse: boolean;
 	wantlistGroupReverse: boolean;
 	wantlistViewMode: CardViewMode;
+	// The "missing cards" window of a list linked to a set (core/set-missing.ts says which options it offers).
+	missingGroupBy: GroupByOption;
+	missingSortBy: SortByOption;
+	missingSortReverse: boolean;
+	missingGroupReverse: boolean;
 	savedSearchFilters: SavedSearchFilter[];
 	// Home's "Market Trends" block (2026-09-23): chosen period and vendor,
 	// remembered from one session to the next — before, everything restarted
@@ -477,6 +497,10 @@ export const DEFAULT_SETTINGS: MTGCollectionSettings = {
 	wantlistSortReverse: false,
 	wantlistGroupReverse: false,
 	wantlistViewMode: "list",
+	missingGroupBy: "none",
+	missingSortBy: "collectorNumber",
+	missingSortReverse: false,
+	missingGroupReverse: false,
 	savedSearchFilters: [],
 	homeMoversPeriod: "1d",
 	homeMoversVendor: "",

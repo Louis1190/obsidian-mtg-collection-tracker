@@ -5,6 +5,7 @@
 import { normalizePath, requestUrl } from "obsidian";
 import { fetchPrintingBySetAndNumber, fetchPrintingsOfIllustrations, type ScryfallCard } from "../../api/scryfall";
 import { gunzipBytes } from "../../api/github";
+import { pictureUrls } from "../../core/scryfall-images";
 import type MTGCollectionPlugin from "../../plugin";
 import { cardRecognitionAvailable } from "../availability";
 import { CARD_H, CARD_W } from "../fingerprint/descriptors";
@@ -138,7 +139,7 @@ export function stopFingerprintBase(plugin: MTGCollectionPlugin): void {
 
 /** A printing's small picture as 96 x 134 RGB, or null when it cannot be had. Through the plugin's request (the image servers have no limit), decoded with `createImageBitmap`, drawn once. */
 async function cardPixels(card: ScryfallCard): Promise<Uint8Array | null> {
-	const url = card.image_uris?.small ?? card.card_faces?.[0]?.image_uris?.small;
+	const url = pictureUrls(card.image_uris).thumb ?? pictureUrls(card.card_faces?.[0]?.image_uris).thumb;
 	if (!url) return null;
 	try {
 		const res = await requestUrl({ url, method: "GET", throw: false });

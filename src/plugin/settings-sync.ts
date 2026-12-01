@@ -27,7 +27,7 @@ import type MTGCollectionPlugin from "../plugin";
       has changed elsewhere, we MERGE (core/settings-merge.ts) instead of
       overwriting;
     - the plugin also watches the file outside of writes: Obsidian hook
-      `onExternalSettingsChange` (instant on desktop), polling every 20 s, return
+      `onExternalSettingsChange` (instant on desktop), a poll every SETTINGS_POLL_MS, return
       to the foreground — Obsidian mobile is suspended in the background, a file
       that arrived during that time triggers no event there.
 
@@ -346,7 +346,7 @@ export function onExternalSettingsChange(this: MTGCollectionPlugin): Promise<voi
 export function setupSettingsSync(this: MTGCollectionPlugin) {
 	this.registerInterval(window.setInterval(() => void this.checkForExternalChange("poll"), SETTINGS_POLL_MS));
 	this.registerDomEvent(window, "focus", () => void this.checkForExternalChange("focus"));
-	// The MAIN window's document (the plugin loads there); a popout window is desktop only, where the 20 s poll above already covers a file
+	// The MAIN window's document (the plugin loads there); a popout window is desktop only, where the poll above already covers a file
 	// that changed while the main window was hidden.
 	const mainDoc = activeDocument;
 	this.registerDomEvent(mainDoc, "visibilitychange", () => {

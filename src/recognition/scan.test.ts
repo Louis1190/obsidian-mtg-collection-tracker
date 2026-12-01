@@ -290,7 +290,8 @@ describe("scanPhoto", () => {
 			const e2 = fakeEngine((call) => (call >= 2 ? title("Brulure des ames") : []));
 			const quick = await scanPhoto(withCard(), e2.reader, index, { maxMs: 60000, now: clock(10) });
 			expect(quick.stoppedBy).toBe("sure");
-		});
+			// two scans, one of them the whole plan: 3.0 s alone, past the 5 s default while the whole suite runs on a loaded machine
+		}, 60_000);
 
 		it("lets the reading in progress finish: the limit is looked at before a reading, never inside one", async () => {
 			const t0 = { t: 0 };

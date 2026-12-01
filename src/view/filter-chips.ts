@@ -11,9 +11,10 @@ import { SearchSyntaxModal } from "../modals/search-syntax-modals";
 import { SearchableCard, isNegatedToken, isExactToken, stripNegation, stripExact, recognizeKeywordToken, stripQuotesFromCommittedToken, hasUnclosedQuote, matchNumericField, CATEGORY_LABELS, NumericFieldDef, NUMERIC_OPERATORS, OPERATOR_SYMBOLS, SuggestKeyword, SUGGESTABLE_KEYWORDS, cardMatchesTokens } from "../core/card-search";
 import { applySvgColor } from "../api/scryfall";
 import { displayedPriceOf } from "../core/price";
-import { setIcon } from "obsidian";
+import { Platform, setIcon } from "obsidian";
 import type { MTGCollectionView } from "../view";
 import { setSvgMarkup } from "../ui/svg-markup";
+import { keepFieldFocusOnPress } from "../ui/keep-field-focus";
 
 /* ---------------------------------------------------------------------------- */
 /* Chip search bar (My Collection / My Decks / My Wantlists): chips, numeric filter, suggestions. */
@@ -30,7 +31,7 @@ export function scheduleFilterRender(this: MTGCollectionView) {
 		this.render();
 	}, FILTER_RENDER_DEBOUNCE_MS);
 }
-// Delver-style search bar: each validated word (space) becomes a removable
+// Chip-style search bar: each validated word (space) becomes a removable
 // chip; a recognized word (color/rarity) is displayed with its icon rather
 // than as raw text. Keeps focus from one keystroke to the next.
 
@@ -51,6 +52,16 @@ export function renderChipFilter(this: MTGCollectionView,
 	// Map the token never matches anything, see legalityTokenMatches).
 	legalitiesByScryfallId?: Map<string, Record<string, string>>
 ) {
+	// Read first: the bar this one replaces is still on screen, `container` is not yet (see render()).
+	// `container` holds everything that belongs to the bar, the numeric filter's own field included, and
+	// carries the mark that the next redraw looks for.
+	const focused = this.contentEl.ownerDocument.activeElement;
+	const barHoldsFocus =
+		this.contentEl.contains(focused) && focused?.closest<HTMLElement>("[data-mtg-filter-bar]")?.dataset.mtgFilterBar === key;
+	const heldCursor =
+		barHoldsFocus && focused?.matches(".mtg-filter-chip-input") ? (focused as HTMLInputElement).selectionStart : null;
+	container.dataset.mtgFilterBar = key;
+
 	const wrap = container.createDiv({ cls: "mtg-filter-chip-row" });
 	const inner = wrap.createDiv({ cls: "mtg-filter-chip-row-inner" });
 
@@ -65,6 +76,7 @@ export function renderChipFilter(this: MTGCollectionView,
 
 		const toggleNegateBtn = chip.createSpan({ cls: "mtg-filter-chip-negate-btn" });
 		setIcon(toggleNegateBtn, "ban");
+		keepFieldFocusOnPress(toggleNegateBtn);
 		toggleNegateBtn.setAttribute(
 			"title",
 			isNegated ? "Currently excluding — click to include instead" : "Click to exclude instead"
@@ -74,7 +86,7 @@ export function renderChipFilter(this: MTGCollectionView,
 			const newTokens = tokens.slice();
 			newTokens[index] = isNegated ? baseToken : `-${baseToken}`;
 			onTokensChange(newTokens);
-			this.lastFocusedFilterKey = key;
+			this.requestedFilterFocusKey = key;
 			this.render();
 		});
 
@@ -89,6 +101,7 @@ export function renderChipFilter(this: MTGCollectionView,
 		if (recognized?.kind === "color") {
 			const toggleExactBtn = chip.createSpan({ cls: "mtg-filter-chip-exact-btn" });
 			setIcon(toggleExactBtn, "equal");
+			keepFieldFocusOnPress(toggleExactBtn);
 			toggleExactBtn.setAttribute(
 				"title",
 				isExact
@@ -100,7 +113,7 @@ export function renderChipFilter(this: MTGCollectionView,
 				const newTokens = tokens.slice();
 				newTokens[index] = isExact ? baseToken : `=${baseToken}`;
 				onTokensChange(newTokens);
-				this.lastFocusedFilterKey = key;
+				this.requestedFilterFocusKey = key;
 				this.render();
 			});
 		}
@@ -171,12 +184,13 @@ export function renderChipFilter(this: MTGCollectionView,
 
 		const removeBtn = chip.createSpan({ cls: "mtg-filter-chip-remove" });
 		setIcon(removeBtn, "x");
+		keepFieldFocusOnPress(removeBtn);
 		removeBtn.addEventListener("click", (evt) => {
 			evt.stopPropagation();
 			const newTokens = tokens.slice();
 			newTokens.splice(index, 1);
 			onTokensChange(newTokens);
-			this.lastFocusedFilterKey = key;
+			this.requestedFilterFocusKey = key;
 			this.render();
 		});
 	});
@@ -192,16 +206,15 @@ export function renderChipFilter(this: MTGCollectionView,
 		onTokensChange([...tokens, stripQuotesFromCommittedToken(value)]);
 		onDraftChange("");
 		this.suggestionHighlightIndex = -1;
-		this.lastFocusedFilterKey = key;
-		this.lastFocusedFilterCursor = 0;
 		this.render();
 	};
 
 	input.addEventListener("keydown", (evt) => {
+		// A key was pressed: a keyboard is there, whatever was said before (some keys type nothing, and send no "input").
+		this.keyboardPutAway = false;
 		if (evt.key === "Backspace" && input.value === "" && tokens.length > 0) {
 			evt.preventDefault();
 			onTokensChange(tokens.slice(0, -1));
-			this.lastFocusedFilterKey = key;
 			this.render();
 			return;
 		}
@@ -223,8 +236,6 @@ export function renderChipFilter(this: MTGCollectionView,
 			this.suggestionHighlightIndex =
 				(this.suggestionHighlightIndex + dir + currentSuggestions.length) %
 				currentSuggestions.length;
-			this.lastFocusedFilterKey = key;
-			this.lastFocusedFilterCursor = input.selectionStart;
 			this.render();
 			return;
 		}
@@ -245,6 +256,8 @@ export function renderChipFilter(this: MTGCollectionView,
 	});
 
 	input.addEventListener("input", () => {
+		// Something is being typed, so a keyboard is there (a physical one sends no keyboard event).
+		this.keyboardPutAway = false;
 		const val = input.value;
 		this.suggestionHighlightIndex = -1;
 		// !hasUnclosedQuote: a quoted phrase still open (e.g. after "oracle:")
@@ -256,15 +269,11 @@ export function renderChipFilter(this: MTGCollectionView,
 				commitToken(token);
 			} else {
 				onDraftChange("");
-				this.lastFocusedFilterKey = key;
-				this.lastFocusedFilterCursor = 0;
 				this.render();
 			}
 			return;
 		}
 		onDraftChange(val);
-		this.lastFocusedFilterKey = key;
-		this.lastFocusedFilterCursor = input.selectionStart;
 		this.scheduleFilterRender();
 	});
 
@@ -272,12 +281,11 @@ export function renderChipFilter(this: MTGCollectionView,
 		const clearBtn = inner.createDiv({ cls: "mtg-filter-clear-btn" });
 		setIcon(clearBtn, "x-circle");
 		clearBtn.setAttribute("title", "Clear filter");
-		clearBtn.addEventListener("mousedown", (evt) => {
-			evt.preventDefault();
+		keepFieldFocusOnPress(clearBtn);
+		clearBtn.addEventListener("click", () => {
 			onTokensChange([]);
 			onDraftChange("");
-			this.lastFocusedFilterKey = key;
-			this.lastFocusedFilterCursor = 0;
+			this.requestedFilterFocusKey = key;
 			this.render();
 		});
 	}
@@ -291,7 +299,15 @@ export function renderChipFilter(this: MTGCollectionView,
 		new SearchSyntaxModal(this.app).open();
 	});
 
-	if (this.lastFocusedFilterKey === key) {
+	// The new field takes the focus in two cases only: the bar it replaces HOLDS it (typing, a press on one of
+	// the bar's own buttons, which leaves it there, or a redraw nobody asked for while typing), or, with a
+	// mouse, a click in the bar asked for it. Not on a touch screen: there, giving the focus to a field that
+	// does not have it brings the keyboard up (on an iPad, a black band instead of it, 2026-11-30). Not
+	// because this bar was the last one used either: so did every later tap that redrew the list. And never
+	// once the keyboard has been put away, field still focused or not (Android's back gesture, an iPad's own
+	// key): the old field is then let go outright, as a tap elsewhere would, before the redraw removes it.
+	const clickAskedForIt = !Platform.isMobile && this.requestedFilterFocusKey === key;
+	if ((barHoldsFocus || clickAskedForIt) && !this.keyboardPutAway) {
 		// input is built off-DOM at this moment (render() assembles everything in
 		// a detached clone before swapping it in at once — see render()): calling
 		// focus() here does nothing, a detached element cannot receive focus.
@@ -302,10 +318,10 @@ export function renderChipFilter(this: MTGCollectionView,
 		// lost.
 		this.pendingFocusRestore = () => {
 			input.focus();
-			if (this.lastFocusedFilterCursor != null) {
-				input.setSelectionRange(this.lastFocusedFilterCursor, this.lastFocusedFilterCursor);
-			}
+			if (heldCursor != null) input.setSelectionRange(heldCursor, heldCursor);
 		};
+	} else if (barHoldsFocus && this.keyboardPutAway) {
+		(focused as HTMLElement).blur();
 	}
 
 	// Puts the input back in view (the bar scrolls everywhere), whether or not the bar has focus. The
@@ -578,6 +594,8 @@ export function getKeywordSuggestions(this: MTGCollectionView,
 // it re-evaluate the type correctly.
 
 export function runPendingFocusRestore(this: MTGCollectionView) {
+	// A request is good for the redraw it asked in, whether or not its bar was drawn.
+	this.requestedFilterFocusKey = null;
 	const restore = this.pendingFocusRestore;
 	this.pendingFocusRestore = null;
 	if (restore) restore();

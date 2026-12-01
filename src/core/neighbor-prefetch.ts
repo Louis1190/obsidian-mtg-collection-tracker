@@ -1,4 +1,4 @@
-import { hasDistinctArtCrop } from "./card-model";
+import { artworkUrl, hasDistinctArtCrop } from "./card-model";
 
 
 // The indexes on each side of `centerIndex`, nearest first (+1, -1, +2, -2...), `window` on each side, inside the list.
@@ -41,7 +41,7 @@ export function neighborImageUrls(
 		if (url && isFetchableImageUrl(url) && !urls.includes(url)) urls.push(url);
 	};
 	indexes.forEach((i) => {
-		if (hasDistinctArtCrop(cards[i])) add(cards[i].artCropUrl);
+		if (hasDistinctArtCrop(cards[i])) add(artworkUrl(cards[i]));
 	});
 	indexes.forEach((i) => {
 		add(cards[i].imageUrl);

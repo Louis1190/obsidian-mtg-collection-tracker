@@ -252,7 +252,9 @@ export class FakeGithub {
 	listings = 0;
 	/** Paths written (successful or refused PUTs), in order: the order of the shards matters (the common one last). */
 	putPaths: string[] = [];
-	/** Simulates an unusable folder listing: "object" = not an array, or an HTTP status. */
+	/** Simulates an unusable folder listing: "object" = not an array, or an HTTP status. TRAP: ignored while the folder holds
+	 *  no file (the fake answers 404 first, which the engine reads as an empty folder), so the cycle SUCCEEDS; assert that it
+	 *  really failed, or use `offline`. */
 	listingFault: "object" | number | null = null;
 	beforePut: ((path: string) => void) | null = null;
 	private counter = 0;

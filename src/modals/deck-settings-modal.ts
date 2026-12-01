@@ -16,7 +16,7 @@ import {
 import {
 	renderNameField,
 	addSectionTitle,
-	createWrapRow,
+	createActionGrid,
 	addActionButton,
 	addIoButtons,
 	addMergeDuplicatesButton,
@@ -54,6 +54,9 @@ export class DeckSettingsModal extends Modal {
 		// Round close cross + hiding of Obsidian's native cross, shared by all of
 		// the plugin's modals — see modal-animation.ts.
 		addModalCloseButton(this);
+		// Full screen and two buttons per row on a phone (styles.css), for the four settings windows only: other windows
+		// share .mtg-list-actions-modal.
+		this.modalEl.addClass("mtg-entity-settings-modal");
 		this.draw();
 	}
 
@@ -139,7 +142,7 @@ export class DeckSettingsModal extends Modal {
 			return;
 		}
 
-		// "Choose cover image" screen (renderCoverPickerScreen, entity-settings-screens.ts).
+		// "Cover image" screen (renderCoverPickerScreen, entity-settings-screens.ts).
 		if (this.pickingCoverImage) {
 			renderCoverPickerScreen(contentEl, {
 				noun: "deck",
@@ -161,7 +164,7 @@ export class DeckSettingsModal extends Modal {
 			return;
 		}
 
-		// "Choose icon" screen (renderIconPickerScreen, entity-settings-screens.ts); its state (current choice, tab,
+		// "Icon" screen (renderIconPickerScreen, entity-settings-screens.ts); its state (current choice, tab,
 		// deduplicated sets) lives in this.iconPicker to survive tab changes.
 		if (this.pickingIcon) {
 			renderIconPickerScreen(contentEl, {
@@ -219,10 +222,10 @@ export class DeckSettingsModal extends Modal {
 
 		// The 8 "Actions" buttons all live in ONE grid container (3-3-2) rather than 3 separate rows: 8 is not a
 		// multiple of 3, and the 2-button row left a clearly visible empty 3rd cell (explicitly reported,
-		// screenshot) — see createWrapRow, and InboxSettingsModal, same recipe. No "Move deck", unlike
+		// screenshot) — see createActionGrid, and InboxSettingsModal, same recipe. No "Move deck", unlike
 		// ListSettingsModal's "Move list": a deck lives in no container it could leave, unlike a list card which
 		// can be reassigned.
-		const actionsRow = createWrapRow(contentEl);
+		const actionsRow = createActionGrid(contentEl);
 		addActionButton(actionsRow, {
 			icon: "copy",
 			label: "Copy deck",

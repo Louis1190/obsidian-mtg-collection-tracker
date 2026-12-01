@@ -130,6 +130,8 @@ export class AddCardsScan implements AddCardsScanApi {
 					lookupCards: fetchCardsByName,
 					lookupSetCards: fetchSetCardNames,
 					fingerprint: fingerprintDeps(this.host.plugin, sharedCardRecognition),
+					// read when the reading of THIS photo starts: what the search says then
+					preferredSets: new Set(this.host.preferredSets()),
 					onRetry,
 				}),
 			renderCards: (el, outcome, item) =>

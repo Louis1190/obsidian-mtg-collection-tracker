@@ -29,9 +29,11 @@ import * as deckRender from "./view/deck-render";
 import * as wantlistRender from "./view/wantlist-render";
 import * as mobileBars from "./view/mobile-bars";
 import { placeGalleryActionButtons, watchGalleryActionsPlacement } from "./view/gallery-actions";
+import { watchGridViewRoom } from "./view/grid-view-fit";
 import * as detailTools from "./view/detail-tools";
 import type { ToolsState } from "./core/header-autohide";
 import type { ValuePeriod } from "./core/value-history";
+import type { BreakdownKey, BreakdownMode } from "./core/breakdowns";
 
 export class MTGCollectionView extends ItemView {
 	plugin: MTGCollectionPlugin;
@@ -110,6 +112,10 @@ export class MTGCollectionView extends ItemView {
 	// Period of Home's "Collection value" curve (renderHomeValueHistory): a session choice like the line above, redrawn
 	// in place by the block itself.
 	homeValuePeriod: ValuePeriod = "90d";
+	// The tab and the Cards / Value switch of Home's "Breakdown" block (renderHomeBreakdown): session choices on the
+	// view for the same reason, Home is rebuilt by every render() and the block redraws only its chart on a click.
+	homeBreakdownTab: BreakdownKey = "color";
+	homeBreakdownMode: BreakdownMode = "cards";
 	// Unsubscription of Home's GitHub status line (only one at a time: each render of Home replaces the previous one).
 	homeSyncUnsub: (() => void) | null = null;
 	openListId: string | null = null;
@@ -141,7 +147,7 @@ export class MTGCollectionView extends ItemView {
 	lastDeckRenderSignature: string | null = null;
 	lastWantlistRenderSignature: string | null = null;
 
-	// Cache of the result of groupAndSortCards (sort + grouping), expensive to
+	// Cache of the result of groupAndSortWithTokensLast (sort + grouping), expensive to
 	// redo on a large collection: a "load more" on scroll changes neither the
 	// filter, nor the sort, nor the grouping, nor the data itself
 	// (this.plugin.dataVersion), so nothing justifies recomputing — only
@@ -221,8 +227,10 @@ export class MTGCollectionView extends ItemView {
 	deckCardFilterDraft = "";
 	wantlistCardFilterTokens: string[] = [];
 	wantlistCardFilterDraft = "";
-	lastFocusedFilterKey: string | null = null;
-	lastFocusedFilterCursor: number | null = null;
+	// Set by a tap in a list's search bar, for the redraw it triggers (see renderChipFilter).
+	requestedFilterFocusKey: string | null = null;
+	// Phone and tablet: the on-screen keyboard has gone since it last came (set by setupMobileBars).
+	keyboardPutAway = false;
 	// Set by renderChipFilter (built off-DOM, before render()'s atomic swap)
 	// and executed by render() right after the swap, in the same synchronous
 	// pass — restoring focus via setTimeout() left a brief window with no
@@ -474,6 +482,8 @@ export class MTGCollectionView extends ItemView {
 		// Same reasoning for the Card view's responsive radius — see
 		// setupCardTileRadiusObserver.
 		this.setupCardTileRadiusObserver();
+		// And for whether the Grid view has room to be offered (view/grid-view-fit.ts).
+		this.watchGridViewRoom();
 		// Same reasoning again, for the split into tracks of the Stacks view (My
 		// Decks) — see setupDeckStacksLayoutObserver, src/view/deck-render.ts.
 		this.setupDeckStacksLayoutObserver();
@@ -513,10 +523,15 @@ export class MTGCollectionView extends ItemView {
 			cls: "mtg-search-add-btn",
 		});
 		this.newListBtn.addEventListener("click", () => {
-			new NewListModal(this.app, this.plugin, (list) => {
-				this.openListId = list.id;
-				this.render();
-			}).open();
+			new NewListModal(
+				this.app,
+				this.plugin,
+				(list) => {
+					this.openListId = list.id;
+					this.render();
+				},
+				() => this.triggerImportCollection()
+			).open();
 		});
 		this.listGallerySelectBtn = header.createDiv({
 			cls: "mtg-tile-menu-btn mtg-tile-menu-btn-large",
@@ -654,13 +669,13 @@ export class MTGCollectionView extends ItemView {
 		// stats + "+ New X") was never hidden as a container — only its text
 		// (headerTitleEl/headerStatsEl, emptied via setText("") further down) and
 		// its 3 "+ New X" buttons were, individually. Reported bug: a small
-		// visible gap above the "Back to X" button once a list/deck/wantlist is
+		// visible gap above the back button once a list/deck/wantlist is
 		// open — even entirely empty, this container (display:flex, with no height
 		// of its own once its content is emptied) keeps its margin-bottom: 0.75em,
 		// which still pushes .mtg-back-row further down. Hidden here with the same
 		// logic already used by the 3 "+ New X" buttons (one per section, combined
 		// into a single OR since this container is shared between the 3 sections)
-		// rather than depending solely on the emptied text. "Back to X" now lives
+		// rather than depending solely on the emptied text. The back button now lives
 		// in .mtg-detail-sticky-header itself (see
 		// renderListDetail/renderDeckDetail/renderWantlistDetail, plus
 		// .mtg-detail-header-banner in styles.css) rather than in a separate
@@ -841,6 +856,9 @@ export class MTGCollectionView extends ItemView {
 	showCardNamePreview = cardThumbnails.showCardNamePreview;
 	hideCardNamePreview = cardThumbnails.hideCardNamePreview;
 	setupCardTileRadiusObserver = cardThumbnails.setupCardTileRadiusObserver;
+
+	// -- Whether the Grid view has room to be offered (src/view/grid-view-fit.ts) --
+	watchGridViewRoom = watchGridViewRoom;
 	updateCardTileRadius = cardThumbnails.updateCardTileRadius;
 	renderThumbWithBadge = cardThumbnails.renderThumbWithBadge;
 
@@ -853,8 +871,7 @@ export class MTGCollectionView extends ItemView {
 	renderHomeOverview = homeRender.renderHomeOverview;
 	renderHomeRecentCarousel = homeRender.renderHomeRecentCarousel;
 	renderHomeValueHistory = homeRender.renderHomeValueHistory;
-	renderHomeColorBreakdown = homeRender.renderHomeColorBreakdown;
-	renderHomeRarityBreakdown = homeRender.renderHomeRarityBreakdown;
+	renderHomeBreakdown = homeRender.renderHomeBreakdown;
 	renderHomeDecksToFinish = homeRender.renderHomeDecksToFinish;
 	renderHomeMarketTrends = homeRender.renderHomeMarketTrends;
 

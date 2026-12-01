@@ -1,6 +1,7 @@
 import { App, Modal, Notice } from "obsidian";
 import type MTGCollectionPlugin from "../plugin";
-import { Deck, CollectionList, Wantlist } from "../core/data-model";
+import { Deck, CollectionList, LinkedSet, Wantlist } from "../core/data-model";
+import { renderSetField } from "./set-link-field";
 import { LEGALITY_SEARCH_FORMATS } from "../core/card-search";
 import { applyModalOpenAnimation, closeModalAnimated, addModalCloseButton } from "../ui/modal-animation";
 import { ImportProgressModal, DecklistImportResultModal } from "./import-progress-modal";
@@ -147,15 +148,20 @@ export class NewDeckModal extends Modal {
 export class NewListModal extends Modal {
 	private plugin: MTGCollectionPlugin;
 	private onCreated: (list: CollectionList) => void;
+	// Only given by the lists' gallery: a way to create several lists at once from a file (see importCsv, no target list).
+	// Absent where this window is opened to pick a destination (Add cards, Copy / Move), which has nothing to import.
+	private onImport?: () => void;
 
 	constructor(
 		app: App,
 		plugin: MTGCollectionPlugin,
-		onCreated: (list: CollectionList) => void
+		onCreated: (list: CollectionList) => void,
+		onImport?: () => void
 	) {
 		super(app);
 		this.plugin = plugin;
 		this.onCreated = onCreated;
+		this.onImport = onImport;
 	}
 
 	onOpen() {
@@ -173,10 +179,14 @@ export class NewListModal extends Modal {
 		});
 		input.focus();
 
+		let linkedSet: LinkedSet | undefined;
+		// The name the chosen set wrote in the field: replaced or removed with the set, unlike a name typed by hand.
+		let nameFromSet = "";
+
 		const create = () => {
 			const name = input.value.trim();
 			if (!name) return;
-			const list = this.plugin.createList(name);
+			const list = this.plugin.createList(name, linkedSet);
 			this.close();
 			this.onCreated(list);
 		};
@@ -184,6 +194,43 @@ export class NewListModal extends Modal {
 		input.addEventListener("keydown", (evt) => {
 			if (evt.key === "Enter") create();
 		});
+
+		renderSetField(this.contentEl, {
+			plugin: this.plugin,
+			selected: undefined,
+			onChange: (chosen) => {
+				linkedSet = chosen;
+				if (!input.value.trim() || input.value === nameFromSet) {
+					nameFromSet = chosen?.name ?? "";
+					input.value = nameFromSet;
+				}
+				createBtn.disabled = !input.value.trim();
+			},
+			onVariantsChange: (includeVariants) => {
+				if (linkedSet) linkedSet = { ...linkedSet, includeVariants };
+			},
+		});
+
+		// Several lists from one file, same place as the decklist of NewDeckModal: optional, below the name.
+		if (this.onImport) {
+			const onImport = this.onImport;
+			const importField = this.contentEl.createDiv({ cls: "mtg-search-field" });
+			importField.createEl("label", {
+				text:
+					"Or import a CSV file (optional): each card goes to the list the file names for it " +
+					"(its “List Name” or “List” column), or to a list named after its set.",
+			});
+			const importBtn = importField.createEl("button", {
+				text: "Import a CSV file…",
+				cls: "mtg-modal-cancel-btn",
+			});
+			// The file picker must open from this very click (a browser refuses one opened later), so the import starts here and
+			// the window closes right after it; the progress window of the import takes over.
+			importBtn.addEventListener("click", () => {
+				onImport();
+				this.close();
+			});
+		}
 
 		const actions = this.contentEl.createDiv({ cls: "mtg-card-detail-actions" });
 		const createBtn = actions.createEl("button", {

@@ -437,3 +437,38 @@ describe("from the wantlist to the collection", () => {
 		expect(totalCount(p.settings.collection)).toBe(before);
 	});
 });
+
+describe("addMissingCardsToWantlist", () => {
+	const missing = (number: string, over: Obj = {}) => scry(`m${number}`, { set: "dsk", collector_number: number, finishes: ["nonfoil", "foil"], ...over });
+
+	it("adds one copy of each card, with the finish it exists in", () => {
+		const p = plugin();
+		const result = p.addMissingCardsToWantlist([missing("1"), missing("2", { finishes: ["foil"] }), missing("3", { finishes: ["etched"] })], "wA");
+		expect(result).toEqual({ added: 3, alreadyThere: 0 });
+		expect(p.settings.wantlist.map((c: Obj) => [c.collectorNumber, c.finish, c.count, c.listId])).toEqual([
+			["1", "regular", 1, "wA"],
+			["2", "foiled", 1, "wA"],
+			["3", "etched", 1, "wA"],
+		]);
+	});
+
+	it("leaves a card the wantlist already asks for, in any finish or as its foil twin, so sending twice doubles nothing", () => {
+		const p = plugin([w("a", { setCode: "DSK", collectorNumber: "1\u2605", finish: "foiled", count: 2 }), w("b", { setCode: "dsk", collectorNumber: "2", listId: "wB" })]);
+		expect(p.addMissingCardsToWantlist([missing("1"), missing("2")], "wA")).toEqual({ added: 1, alreadyThere: 1 });
+		expect(p.addMissingCardsToWantlist([missing("1"), missing("2")], "wA")).toEqual({ added: 0, alreadyThere: 2 });
+		expect(totalCount(p.settings.wantlist)).toBe(4);
+		expect(row(p, "a").count).toBe(2);
+	});
+
+	it("takes a card given twice once", () => {
+		const p = plugin();
+		expect(p.addMissingCardsToWantlist([missing("1"), missing("1")], "wA")).toEqual({ added: 1, alreadyThere: 1 });
+	});
+
+	it("does nothing for a wantlist that no longer exists, and saves nothing", () => {
+		const p = plugin();
+		expect(p.addMissingCardsToWantlist([missing("1")], "gone")).toEqual({ added: 0, alreadyThere: 0 });
+		expect(p.settings.wantlist).toEqual([]);
+		expect(saves(p)).toBe(0);
+	});
+});

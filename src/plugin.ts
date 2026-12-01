@@ -26,12 +26,18 @@ import { MTGCollectionSettingTab } from "./setting-tab";
 import { MTGCollectionView } from "./view";
 import { HIDE_BARS_CLASS } from "./view/mobile-bars";
 import * as scryfallCache from "./plugin/scryfall-cache";
+import * as setSizes from "./plugin/set-sizes";
+import * as setCards from "./plugin/set-cards";
+import type { SetSizes } from "./core/set-progress";
+import type { SetCardsRequest, SetOutline } from "./plugin/set-cards";
+import type { ScryfallCard } from "./api/scryfall";
 import * as cacheHygiene from "./plugin/cache-hygiene";
 import * as neighborPrefetch from "./plugin/neighbor-prefetch";
 import * as printedNames from "./plugin/printed-names";
 import * as storePrices from "./plugin/store-prices";
 import * as cardbaseCache from "./plugin/cardbase-cache";
 import * as priceHistoryCache from "./plugin/price-history-cache";
+import * as priceTrend from "./plugin/price-trend";
 import * as exchangeRate from "./plugin/exchange-rate";
 import * as priceRefresh from "./plugin/price-refresh";
 import * as valueHistory from "./plugin/value-history";
@@ -227,6 +233,22 @@ export default class MTGCollectionPlugin extends Plugin {
 	priceHistoryShardCache: Map<string, { shard: PriceHistoryShard | null; at: number }> = new Map();
 	priceHistoryShardInFlight: Map<string, Promise<PriceHistoryShard | null | undefined>> = new Map();
 	priceHistoryShardFailedUntil: Map<string, number> = new Map();
+	// The price summary behind the 7-day change of lists and decks (src/plugin/price-trend.ts): what is held of it, and what is under way.
+	priceTrendState: priceTrend.PriceTrendState = priceTrend.newPriceTrendState();
+	// The size of every set (src/plugin/set-sizes.ts): null until read from the device's copy or downloaded.
+	setSizes: SetSizes | null = null;
+	setSizesFetchedAt = 0;
+	setSizesInFlight: Promise<void> | null = null;
+	setSizesRetryAt = 0;
+	// The cards of a set (src/plugin/set-cards.ts): each set's collector numbers (kept on the device), the last card lists read (this session),
+	// the downloads under way, and the queue of the background ones.
+	setOutlines: Map<string, SetOutline> = new Map();
+	setCardsCache: Map<string, { readAt: number; cards: ScryfallCard[] }> = new Map();
+	setCardsInFlight: Map<string, SetCardsRequest> = new Map();
+	setOutlinePending: Set<string> = new Set();
+	setOutlineRetryAt: Map<string, number> = new Map();
+	setOutlineQueue: Promise<void> = Promise.resolve();
+	setCardLookupsStopped = false;
 	// Where the shard files are RIGHT NOW (site.json next to them, see src/api/price-history.ts): the address and until when it
 	// stands before it is asked again. Null = not asked yet this session.
 	priceHistoryPointer: { base: string; until: number } | null = null;
@@ -321,6 +343,8 @@ export default class MTGCollectionPlugin extends Plugin {
 			this.loadPersistedMapCache(printedNames.PRINTED_NAMES_CACHE_FILENAME, this.printedNamesCache, isString),
 			this.loadPersistedMapCache(printedNames.PRINTED_IMAGES_CACHE_FILENAME, this.printedImagesCache, isString),
 			this.loadPersistedAllSetsCache(),
+			this.loadPersistedSetSizes(),
+			this.loadPersistedSetOutlines(),
 		]);
 
 		// Custom icon for the "1 column" button (view.ts) -- registered once here
@@ -422,6 +446,8 @@ export default class MTGCollectionPlugin extends Plugin {
 		this.flushPendingImmutableCaches();
 		// The lookup of printed names/pictures stops (the run in progress ends after its current request).
 		this.stopPrintedNameLookups();
+		this.stopSetCardLookups();
+		this.stopPriceTrendLookups();
 		// What the card recognition holds in memory (a worker of ~80 MB while it runs; nothing where the feature does not exist) ends with the plugin.
 		stopCardRecognition(this);
 		// Belt and braces with the view's register() (src/view/mobile-bars.ts): a class left on
@@ -594,9 +620,24 @@ export default class MTGCollectionPlugin extends Plugin {
 	// -- our own price history, tried before cardbase (src/plugin/price-history-cache.ts) --
 	ownPriceHistoryEnabled = priceHistoryCache.ownPriceHistoryEnabled;
 	getPriceHistoryBase = priceHistoryCache.getPriceHistoryBase;
+	setSizesCacheFilePath = setSizes.setSizesCacheFilePath;
+	loadPersistedSetSizes = setSizes.loadPersistedSetSizes;
+	ensureSetSizes = setSizes.ensureSetSizes;
+	refreshSetSizes = setSizes.refreshSetSizes;
+	getSetProgress = setSizes.getSetProgress;
+	setOutlinesCacheFilePath = setCards.setOutlinesCacheFilePath;
+	loadPersistedSetOutlines = setCards.loadPersistedSetOutlines;
+	getSetOutline = setCards.getSetOutline;
+	getSetCards = setCards.getSetCards;
+	downloadSetCards = setCards.downloadSetCards;
+	ensureSetProgress = setCards.ensureSetProgress;
+	stopSetCardLookups = setCards.stopSetCardLookups;
 	getPriceHistoryShard = priceHistoryCache.getPriceHistoryShard;
 	getOwnPriceHistory = priceHistoryCache.getOwnPriceHistory;
 	getOwnManaPoolPrice = priceHistoryCache.getOwnManaPoolPrice;
+	peekPriceTrend = priceTrend.peekPriceTrend;
+	loadPriceTrend = priceTrend.loadPriceTrend;
+	stopPriceTrendLookups = priceTrend.stopPriceTrendLookups;
 
 	// -- USD/EUR exchange rate (src/plugin/exchange-rate.ts) --
 	getUsdEurRate = exchangeRate.getUsdEurRate;
@@ -697,6 +738,9 @@ export default class MTGCollectionPlugin extends Plugin {
 	clearList = collectionMutations.clearList;
 	setListCoverCard = collectionMutations.setListCoverCard;
 	setListIcon = collectionMutations.setListIcon;
+	setListLinkedSet = collectionMutations.setListLinkedSet;
+	linkListsToSets = collectionMutations.linkListsToSets;
+	setListIncludeVariants = collectionMutations.setListIncludeVariants;
 	bulkDeleteLists = collectionMutations.bulkDeleteLists;
 	mergeLists = collectionMutations.mergeLists;
 	renameList = collectionMutations.renameList;
@@ -709,6 +753,7 @@ export default class MTGCollectionPlugin extends Plugin {
 	getOrCreateWantlistByName = wantlistMutations.getOrCreateWantlistByName;
 	changeWantlistCardPrinting = wantlistMutations.changeWantlistCardPrinting;
 	addCardToWantlist = wantlistMutations.addCardToWantlist;
+	addMissingCardsToWantlist = wantlistMutations.addMissingCardsToWantlist;
 	changeWantlistCardCount = wantlistMutations.changeWantlistCardCount;
 	setWantlistCardCount = wantlistMutations.setWantlistCardCount;
 	removeWantlistCard = wantlistMutations.removeWantlistCard;

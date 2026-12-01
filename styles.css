@@ -1771,7 +1771,7 @@
 	background: var(--background-secondary);
 }
 
-/* The scan pill (private beta) sits under the same title: same side inset as the blocks (it carried 1.25em of its own). The list itself is a block, see "SCANNED CARDS" below. */
+/* The scan pill (beta) sits under the same title: same side inset as the blocks (it carried 1.25em of its own). The list itself is a block, see "SCANNED CARDS" below. */
 .is-phone .modal.mtg-search-modal-fixed-height .mtg-scan-switch {
 	padding-left: 0;
 	padding-right: 0;
@@ -2935,7 +2935,7 @@
 	min-width: 0;
 }
 
-/* Pictogram chosen manually (ListActionsModal, "Choose icon") for a normal
+/* Pictogram chosen manually (ListActionsModal, "Icon") for a normal
    tile (not Inbox) — same circle (.mtg-copy-card-gallery-pictogram, reused
    as is) but in a NESTED row rather than on .mtg-copy-card-gallery-overlay
    itself: this tile keeps its background image + gradient darkened toward
@@ -2956,7 +2956,7 @@
 
 /* Circle MORE opaque than for Inbox (0.5 versus 0.15/0.18) — explicitly
    requested, only for normal lists with a manually chosen pictogram
-   (ListActionsModal, "Choose icon"): Inbox/"All Cards" keep their own
+   (ListActionsModal, "Icon"): Inbox/"All Cards" keep their own
    opacity unchanged, this rule only targets
    .mtg-copy-card-gallery-icon-row (never used by Inbox, see higher up)
    rather than .mtg-copy-card-gallery-pictogram directly. */
@@ -3037,7 +3037,7 @@
 	background: var(--background-modifier-border);
 }
 
-/* ListActionsModal, "Choose cover image" — grid of 3 columns of
+/* ListActionsModal, "Cover image" — grid of 3 columns of
    illustrations alone (artCropUrl), name below in discreet text, no button
    per tile. Same outline selection recipe as
    .mtg-set-tile/.mtg-set-tile-selected further down in this file (outline,
@@ -3102,7 +3102,7 @@
 	text-overflow: ellipsis;
 }
 
-/* ListActionsModal, "Choose icon" — FIXED height (not just minimal) so
+/* ListActionsModal, "Icon" — FIXED height (not just minimal) so
    that the window never changes size depending on the active tab
    (explicitly requested, twice). A simple min-height wasn't enough: the
    "Set Symbol" tab has a search field IN ADDITION to its grid, which
@@ -3118,7 +3118,7 @@
 	flex-direction: column;
 }
 
-/* ListActionsModal, "Choose icon" — same outline selection recipe as
+/* ListActionsModal, "Icon" — same outline selection recipe as
    .mtg-cover-picker-tile just above (outline, never border) on each tile,
    whatever the tab (Mana Symbol/Set Symbol/Other symbol now share the same
    grid presentation — explicitly requested, ".mtg-icon-picker-grid" below
@@ -3153,7 +3153,7 @@
 	flex-shrink: 0;
 }
 
-/* 5-column grid shared by the 3 tabs of "Choose icon" (Mana Symbol/Set
+/* 5-column grid shared by the 3 tabs of "Icon" (Mana Symbol/Set
    Symbol/Other symbol) — explicitly requested ("present the symbols... the
    same way as Set Symbol"). flex:1 (the parent, .mtg-icon-picker-body, is
    a flex column of FIXED height — see its own comment): this grid
@@ -3219,7 +3219,7 @@
 	margin-top: 0;
 }
 
-/* ListActionsModal, "Choose icon" — Cancel on the left of the window, Save
+/* ListActionsModal, "Icon" — Cancel on the left of the window, Save
    on the right (explicitly requested) — replaces the simple flex-end
    shared by .mtg-list-actions-save-row ("Save and close" button at the
    very bottom of the main window), which remains unchanged so as not to
@@ -3261,6 +3261,12 @@
 @container mtg-set-grid (min-width: 850px) {
 	.mtg-set-grid {
 		grid-template-columns: repeat(4, 1fr);
+	}
+
+	/* Tablet, iPad included: 3 (see above). `:not` rather than the order of the declarations to leave the pinned row alone: without it, this rule would have the same
+	   specificity (0,2,0) as the pinned row's cap below, and whichever came last would win. */
+	.is-tablet .mtg-set-grid:not(.mtg-pinned-tiles-grid) {
+		grid-template-columns: repeat(3, 1fr);
 	}
 
 	/* The pinned Inbox/"All Cards" row (see .mtg-pinned-tiles-grid further
@@ -3410,6 +3416,18 @@
 	margin-bottom: 0.75em;
 }
 
+/* "Tokens: …", the same title above the last block of an open list, deck or wantlist (renderTokensCountTitle). It sits
+   inside the list itself: across every column of the Grid, Card and Table views, and set apart from the cards above. */
+.mtg-tokens-title {
+	grid-column: 1 / -1;
+	margin-top: 1.5em;
+}
+
+/* The Table view shrinks its own text (.mtg-collection-list-table, 0.82em): undone here, the title stays the size of "Cards: …". */
+.mtg-collection-list-table .mtg-tokens-title {
+	font-size: calc(0.72em / 0.82);
+}
+
 .mtg-set-tile {
 	position: relative;
 	border-radius: 8px;
@@ -3425,6 +3443,9 @@
 	outline: 2px solid transparent;
 	outline-offset: 0;
 	transition: outline-color 0.2s ease-in-out;
+	/* A column for .mtg-set-tile-content, its only child in the flow, to fill it (see its comment below). */
+	display: flex;
+	flex-direction: column;
 }
 
 /* Background layer separate from the content: it is what zooms slowly on
@@ -3444,10 +3465,13 @@
 	transform: scale(1.09);
 }
 
+/* It fills the tile by STRETCHING (flex: 1), never by `height: 100%`: the tile only has a min-height, and WebKit (iPad) did not work that percentage out again after a
+   live width change (opening or closing the side menu): the box fell back to the height of its text, which jumped to the top of the tile until the next redraw.
+   Chromium never showed it. */
 .mtg-set-tile-content {
 	position: relative;
 	z-index: 1;
-	height: 100%;
+	flex: 1 0 auto;
 	display: flex;
 	flex-direction: column;
 	justify-content: flex-end;
@@ -3624,6 +3648,461 @@
 	margin-bottom: 24px;
 }
 
+/* The "Set" field comes between the name and "Display settings": less room under it, so that the suggested link below
+   reads as part of it (the next section title brings its own margin). */
+.mtg-list-actions-modal .mtg-set-field {
+	margin-bottom: 0.75em;
+}
+
+/* "Set" field (new list and list settings, modals/set-link-field.ts): the chosen set, or a text field with the
+   matching sets under it, in the flow of the window (nothing floats, so nothing can open off screen). */
+.mtg-set-field-chosen {
+	display: flex;
+	align-items: center;
+	gap: 0.6em;
+	min-height: var(--mtg-ctl-xl);
+	padding: 0 0.4em 0 0.75em;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 8px;
+}
+
+.mtg-set-field-symbol-slot,
+.mtg-set-field-symbol {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	flex-shrink: 0;
+}
+
+/* Scryfall's set symbols are black drawings with no background: inverted on a dark theme. */
+.mtg-set-field-symbol img {
+	max-width: 100%;
+	max-height: 100%;
+	opacity: 0.75;
+}
+
+.theme-dark .mtg-set-field-symbol img {
+	filter: invert(1);
+}
+
+.mtg-set-field-chosen .mtg-set-field-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.mtg-set-field-meta {
+	flex-shrink: 0;
+	color: var(--text-muted);
+	font-size: 0.8em;
+}
+
+/* Three classes: Obsidian's own button rules, the touch one included, must not give it back its look. */
+.mtg-set-field-remove.mtg-set-field-remove.mtg-set-field-remove {
+	position: relative;
+	flex-shrink: 0;
+	width: var(--mtg-ctl-s);
+	height: var(--mtg-ctl-s);
+	padding: 0;
+	border-radius: 50%;
+	background: transparent;
+	box-shadow: none;
+}
+
+.mtg-set-field-remove.mtg-set-field-remove.mtg-set-field-remove:hover {
+	background: var(--background-modifier-hover);
+	box-shadow: none;
+}
+
+.is-mobile .mtg-set-field-remove::after {
+	content: "";
+	position: absolute;
+	inset: -6px;
+}
+
+.mtg-set-field-results {
+	display: flex;
+	flex-direction: column;
+	max-height: 15em;
+	overflow-y: auto;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 8px;
+}
+
+.mtg-set-field-results .mtg-set-field-result.mtg-set-field-result {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 0.6em;
+	width: 100%;
+	height: auto;
+	min-height: var(--mtg-ctl-xl);
+	padding: 0.35em 0.75em;
+	border: none;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+	text-align: left;
+	white-space: normal;
+}
+
+.mtg-set-field-results .mtg-set-field-result.mtg-set-field-result:hover,
+.mtg-set-field-results .mtg-set-field-result.mtg-set-field-result.is-highlighted {
+	background: var(--background-modifier-hover);
+	box-shadow: none;
+}
+
+.mtg-set-field-result .mtg-set-field-name {
+	flex: 1;
+	min-width: 0;
+}
+
+.mtg-set-field-status {
+	padding: 0.6em 0.75em;
+	color: var(--text-muted);
+	font-size: 0.85em;
+}
+
+/* "Count the variants too" under the chosen set: the box and, beside it, its name and what it does. A tap anywhere on the
+   block ticks it. The field's own rules for a label (small, muted) and for an input (full width) are undone here. */
+.mtg-search-field label.mtg-set-field-variants {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.6em;
+	margin-top: 0.4em;
+	padding: 0.35em 0.4em;
+	color: var(--text-normal);
+	font-size: 0.9em;
+	cursor: pointer;
+}
+
+/* The field gives its inputs the full width: the box keeps Obsidian's own size. */
+.mtg-search-field .mtg-set-field-variants input {
+	width: var(--checkbox-size);
+	margin: 0.15em 0 0;
+}
+
+.mtg-set-field-variants-hint {
+	margin-top: 0.15em;
+	color: var(--text-muted);
+	font-size: 0.85em;
+}
+
+/* The link suggested for a list, and the way to review every suggested link. */
+.mtg-set-suggestions {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.5em;
+}
+
+.mtg-set-suggestion {
+	display: flex;
+	align-self: stretch;
+	align-items: center;
+	gap: 0.75em;
+	padding: 0.5em 0.5em 0.5em 0.75em;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 8px;
+}
+
+.mtg-set-suggestion-text {
+	flex: 1;
+	min-width: 0;
+	font-size: 0.85em;
+}
+
+.mtg-set-suggestion .mtg-search-add-btn {
+	flex-shrink: 0;
+}
+
+/* The review screen: one line per suggested link, the whole line ticks its box. */
+.mtg-set-review-toggle {
+	margin-bottom: 0.5em;
+}
+
+.mtg-set-review-rows {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25em;
+	max-height: 45vh;
+	overflow-y: auto;
+	margin-bottom: 1em;
+}
+
+.mtg-set-review-row {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 0.75em;
+	min-height: var(--mtg-ctl-xl);
+	padding: 0.35em 0.5em;
+	border-radius: 8px;
+	cursor: pointer;
+}
+
+.mtg-set-review-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.mtg-set-review-row input {
+	flex-shrink: 0;
+	margin: 0;
+}
+
+.mtg-set-review-text {
+	flex: 1;
+	min-width: 0;
+}
+
+/* THE MISSING CARDS of a list linked to a set (modals/missing-cards-modal.ts): the cards in the order of their numbers, in color (everything the window
+   shows is missing, so greying them out told nothing apart and hid the artwork). The window keeps one height so that it does not jump when the card list arrives; its content is the one scroller. */
+.modal.mtg-missing-modal {
+	width: 85vw;
+	max-width: 1100px;
+	height: 85vh;
+}
+
+.modal.mtg-missing-modal .mtg-missing {
+	flex: 1;
+	min-height: 0;
+	overflow-x: hidden;
+	overflow-y: auto;
+}
+
+.mtg-missing .mtg-missing-title {
+	margin-top: 0;
+	margin-right: 2.5em;
+	margin-bottom: 0.25em;
+}
+
+.mtg-missing-set,
+.mtg-missing-note {
+	color: var(--text-muted);
+}
+
+.mtg-missing-count {
+	margin-top: 0.75em;
+	font-weight: 600;
+}
+
+.mtg-missing-cost {
+	margin-top: 0.25em;
+	font-size: 1.15em;
+}
+
+.mtg-missing-note {
+	margin-top: 0.15em;
+	font-size: 0.8em;
+}
+
+.mtg-missing-controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75em;
+	margin: 0.75em 0 1em;
+}
+
+.mtg-missing-variants {
+	display: flex;
+	align-items: center;
+	gap: 0.5em;
+	min-height: var(--mtg-ctl-xl);
+	cursor: pointer;
+}
+
+.mtg-missing-variants input {
+	margin: 0;
+}
+
+.mtg-missing-send-all {
+	margin-left: auto;
+}
+
+.mtg-missing .mtg-missing-arrange {
+	margin-bottom: 1em;
+}
+
+/* The header of a group of missing cards: its name, and what its cards cost. */
+.mtg-missing-group-header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 0.25em 1em;
+	margin: 1.25em 0 0.6em;
+	padding-bottom: 0.35em;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.mtg-missing-group-header:first-child {
+	margin-top: 0;
+}
+
+.mtg-missing-group-label {
+	font-weight: 700;
+}
+
+.mtg-missing-group-meta {
+	color: var(--text-muted);
+	font-size: 0.85em;
+}
+
+.mtg-missing-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(9em, 1fr));
+	gap: 1em 0.75em;
+	/* The tiles of a row may have flags of different heights. */
+	align-items: start;
+}
+
+.mtg-missing-tile {
+	min-width: 0;
+}
+
+.mtg-missing-picture {
+	/* A Magic card: 63 by 88 mm. The room is held before the picture arrives. */
+	aspect-ratio: 63 / 88;
+	border-radius: 8px;
+	background: var(--background-secondary);
+}
+
+.mtg-missing-picture img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	border-radius: 8px;
+}
+
+.mtg-missing-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.4em;
+}
+
+/* The "+" is a real button, so it must beat Obsidian's own button look (see "Native button chrome beats a single-class reset"). `relative` holds the
+   invisible touch area of a phone or tablet (see "TAP AREAS ON TOUCH SCREENS"). */
+.mtg-missing .mtg-missing-want.mtg-missing-want {
+	position: relative;
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: var(--mtg-ctl-s);
+	height: var(--mtg-ctl-s);
+	padding: 0;
+	border: none;
+	border-radius: 50%;
+	box-shadow: none;
+	background: var(--background-modifier-border);
+	color: var(--text-normal);
+	cursor: pointer;
+}
+
+.mtg-missing .mtg-missing-want.mtg-missing-want:hover {
+	background: var(--background-modifier-border-hover);
+	box-shadow: none;
+}
+
+.mtg-missing-name,
+.mtg-missing-price,
+.mtg-missing-flag {
+	overflow: hidden;
+	font-size: 0.85em;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.mtg-missing-name {
+	margin-top: 0.4em;
+}
+
+.mtg-missing-price {
+	/* Beside the "+": it gives way first. */
+	min-width: 0;
+	color: var(--text-muted);
+}
+
+.mtg-missing-flag {
+	margin-top: 0.25em;
+	padding: 0.1em 0.45em;
+	border-radius: 6px;
+	font-size: 0.75em;
+}
+
+.mtg-missing-flag.is-held {
+	background: color-mix(in srgb, var(--mtg-accent, var(--interactive-accent)) 30%, transparent);
+}
+
+.mtg-missing-flag.is-wanted {
+	background: var(--background-modifier-border);
+}
+
+.mtg-missing-complete {
+	padding: 2em 1em;
+	text-align: center;
+	font-weight: 600;
+}
+
+/* On a phone the window fills the screen, like "Add cards": three cards across, the round cross under the status bar and a solid strip behind it. */
+.is-phone .modal.mtg-missing-modal {
+	width: 100%;
+	max-width: none;
+	height: 100%;
+	max-height: none;
+	border-radius: 0;
+	background: var(--background-primary);
+}
+
+.is-phone .modal.mtg-missing-modal .mtg-missing {
+	padding-top: calc(var(--safe-area-inset-top, 0px) + 1.25em);
+}
+
+.is-phone .modal.mtg-missing-modal > .mtg-card-detail-close-btn {
+	top: calc(var(--safe-area-inset-top, 0px) + 1em);
+	width: var(--mtg-ctl-xl);
+	height: var(--mtg-ctl-xl);
+}
+
+.theme-dark.is-phone .modal.mtg-missing-modal > .mtg-card-detail-close-btn {
+	background: color-mix(in srgb, #fff 18%, transparent);
+}
+
+.is-phone .modal.mtg-missing-modal::after {
+	content: "";
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	z-index: 2;
+	height: var(--safe-area-inset-top, 0px);
+	background: inherit;
+	pointer-events: none;
+}
+
+.is-phone .mtg-missing .mtg-missing-title {
+	margin-right: 3.5em;
+}
+
+.is-phone .mtg-missing-grid {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 0.75em 0.5em;
+}
+
+.is-phone .mtg-missing-send-all {
+	width: 100%;
+	justify-content: center;
+}
+
 .mtg-list-actions-modal hr {
 	margin: 1em 0;
 	border-color: var(--background-modifier-border);
@@ -3782,7 +4261,7 @@
 	text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
 }
 
-/* Pictogram chosen manually (ListActionsModal, "Choose icon") — a slightly
+/* Pictogram chosen manually (ListActionsModal, "Icon") — a slightly
    translucent circle in front of the 3 lines of text, like Inbox
    (.mtg-set-tile-pictogram-circle/-pinned-text, reused as is here, see
    further down in this file), but placed in this NESTED row rather than on
@@ -3811,6 +4290,35 @@
 	color: rgba(255, 255, 255, 0.85);
 	font-size: 0.75em;
 	text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+/* The counts of a list linked to a set: "Set 42/303" follows them on the same
+   line when there is room, else all of it goes under them. The dot between the
+   two is drawn in the gap, to the LEFT of the progress: once that starts a line
+   of its own, the dot falls outside the box and is cut off. The gap is as wide
+   as " · " in the counts. The side padding, taken back by the margin, leaves
+   room for the text shadow: it must stay well under half the gap, or the dot
+   would show. */
+.mtg-set-tile-counts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: normal 0.7em;
+	margin: 0 -2px -3px;
+	padding: 0 2px 3px;
+	overflow: hidden;
+}
+
+.mtg-set-tile-progress {
+	position: relative;
+	white-space: nowrap;
+}
+
+.mtg-set-tile-progress::before {
+	content: "·";
+	position: absolute;
+	right: 100%;
+	width: 0.7em;
+	text-align: center;
 }
 
 .mtg-set-tile-value {
@@ -3881,7 +4389,7 @@
    explicitly requested with a sketch. Set on a modifier class of
    .mtg-set-tile-content (mtg-set-tile-content-pinned) rather than changing
    that class itself, which remains the default layout of any other tile —
-   .mtg-set-tile-content already keeps height:100% (see higher up in this
+   .mtg-set-tile-content already fills the tile (see higher up in this
    file), so only the axis/alignment remains to be changed. */
 .mtg-set-tile-content-pinned {
 	flex-direction: row;
@@ -4056,37 +4564,21 @@ body {
 	margin-bottom: 0.5em;
 }
 
-/* ListActionsModal, the 3 rows under the "Actions" title
-   (Copy/Move/Delete, Clear/Merge duplicates/Merge lists, Export/Copy to
-   clipboard/Import) only — explicitly requested, the horizontal space
-   between buttons (gap, inherited from .mtg-svg-btn-row: 0.5em) and the
-   vertical space between rows (margin-bottom, also inherited from
-   .mtg-svg-btn-row: 1.5em) were noticeably different (measured: 8px versus
-   24px). A common intermediate value had first been tried (1em/16px) then
-   explicitly replaced by this same 0.5em/8px that the "Display settings"
-   row (coverRow) already uses for its own horizontal gap — gap here thus
-   becomes identical to the base rule again (for explicit consistency
-   rather than silently depending on it), only margin-bottom really changes
-   (1.5em → 0.5em). 2-class selector that wins against the base rule
-   .mtg-svg-btn-row (1 class) whatever the declaration order. Scoped to
-   this one additional class rather than to .mtg-list-actions-action-row
-   itself, also shared by coverRow — which keeps its own base rule
-   unchanged, but now ends up with the same visual result by construction. */
+/* The action grid under the "Actions" title only (mtg-list-actions-tight-row) — explicitly requested, the
+   space between buttons (gap, inherited from .mtg-svg-btn-row: 0.5em) and the space under them (margin-bottom,
+   also inherited from .mtg-svg-btn-row: 1.5em) were noticeably different (measured: 8px versus 24px). 2-class
+   selector that wins against the base rule .mtg-svg-btn-row (1 class) whatever the declaration order. */
 .mtg-svg-btn-row.mtg-list-actions-tight-row {
 	gap: 0.5em;
 	margin-bottom: 0.5em;
 }
 
-/* ListActionsModal: two rows share it — "Copy list"/"Move list"/"Delete
-   list" AND "Export"/"Copy to clipboard"/"Import" — each in equal parts
-   (flex:1, on .mtg-btn-with-icon itself) across the whole width of the
-   window, enlarged (height + text) — explicitly requested. The 2-class
-   selector for Delete (.mtg-btn-with-icon.mtg-remove-btn) wins whatever
-   the declaration order against .mtg-remove-btn alone (defined higher up
-   in this file): without it, its align-self:flex-end/reduced font-size —
-   designed for its completely different use in the Yes/No duo of the
-   confirmation flow — would prevent it from stretching/enlarging like its
-   neighbors. */
+/* The "Display settings" row (Cover image / Icon): equal parts (flex:1, on .mtg-btn-with-icon itself) across the
+   whole width of the window, enlarged (height + text) — explicitly requested. The 2-class selector for a delete
+   button (.mtg-btn-with-icon.mtg-remove-btn) wins whatever the declaration order against .mtg-remove-btn alone
+   (defined higher up in this file): without it, its align-self:flex-end/reduced font-size — designed for its
+   completely different use in the Yes/No duo of the confirmation flow — would prevent it from
+   stretching/enlarging like its neighbors. */
 .mtg-list-actions-action-row .mtg-btn-with-icon {
 	flex: 1;
 	justify-content: center;
@@ -4098,39 +4590,15 @@ body {
 	align-self: auto;
 }
 
-/* InboxSettingsModal ("Inbox settings"): the 7 "Actions" buttons (Copy
-   list/Move list/Clear list/Merge duplicates/Export/Copy to
-   clipboard/Import) in ONE SINGLE grid container rather than 3 rows frozen
-   at 3 columns each (mtg-list-actions-action-row-3col, removed) — that one
-   did keep the button width consistent between rows of 2 and 3 buttons,
-   but each row remained independently bounded to 3 cells, leaving a
-   clearly visible empty 3rd cell on the 2 rows of 2 buttons — explicitly
-   reported via screenshot ("that makes two rows with 2 buttons... I'd like
-   the buttons to wrap naturally"). A SINGLE grid with 3 fixed columns for
-   all 7 buttons at once (rather than 3 separate grids of at most 3) solves
-   this by construction: grid's automatic placement fills a row of 3 before
-   moving to the next CONTINUOUSLY across all the buttons, with no notion
-   of subgroup — only the very LAST row can remain incomplete (3-3-1 here),
-   never a row in the middle of the sequence.
-   display:grid + grid-template-columns:repeat(3,1fr) rather than flex-wrap
-   + flex-basis calc() (1st attempt, abandoned): measured live that
-   flex-basis:calc((100% - 1em) / 3) could produce a sub-pixel overflow (3
-   buttons of 294.93px each, a total of 900.79px for a 900px row) enough to
-   push the 3rd button onto the next line when it should fit — grid doesn't
-   suffer from this class of bug: the number of columns is fixed once and
-   for all (3), never recomputed button by button via an overflow test. A
-   button alone on the last row (like "Import" here) doesn't stretch to
-   fill the row: each button occupies its own grid cell, with no flex-grow
-   nor justify-content on the container that would push the elements to
-   spread across all the remaining space.
-   Deliberately not responsive yet (repeat(3, 1fr) stays fixed, no
-   repeat(auto-fill, minmax(...)) nor media query) — explicitly requested
-   to keep this in mind for later ("today we're building a lot for the PC
-   version, let's keep in mind that... eventually this plugin should be
-   responsive"), but choosing a minimum width threshold right now without a
-   real Obsidian environment to verify it would have been a gamble rather
-   than a measurement — repeat(3, 1fr) remains the most predictable choice
-   while waiting for a real responsive effort. */
+/* The "Actions" buttons of the four settings windows, in ONE SINGLE grid container rather than rows frozen at 3
+   buttons each: separate rows left a clearly visible empty 3rd cell on the rows of 2 buttons — explicitly
+   reported via screenshot ("I'd like the buttons to wrap naturally"). Grid's automatic placement fills a row
+   before moving to the next CONTINUOUSLY across all the buttons, so only the very LAST row can remain incomplete.
+   display:grid + grid-template-columns:repeat(3,1fr) rather than flex-wrap + flex-basis calc() (1st attempt,
+   abandoned): measured live that flex-basis:calc((100% - 1em) / 3) could produce a sub-pixel overflow (3 buttons
+   of 294.93px each, a total of 900.79px for a 900px row) enough to push the 3rd button onto the next line when it
+   should fit — grid doesn't suffer from this class of bug. A button alone on the last row doesn't stretch to fill
+   it. Three columns here; a phone has two (the "PHONE: the four settings windows" block further down). */
 .mtg-list-actions-wrap-row {
 	display: grid;
 	grid-template-columns: repeat(3, 1fr);
@@ -4160,7 +4628,7 @@ body {
 	color: var(--text-muted);
 }
 
-/* ListActionsModal, "Choose icon": the button becomes accent-colored when
+/* ListActionsModal, "Icon": the button becomes accent-colored when
    an icon is already chosen, with a small cross to remove it without
    reopening the picker — explicitly requested. Class `.is-active` repeated
    to guarantee the accent color against Obsidian's native style on
@@ -4198,7 +4666,8 @@ body {
    .mtg-list-actions-action-row .mtg-btn-with-icon (which would center the
    3 children as a single group, sticking the arrow against the label) —
    3-class selector, wins by specificity whatever the order. */
-.mtg-list-actions-action-row .mtg-btn-with-icon.mtg-btn-with-icon-dropdown {
+.mtg-list-actions-action-row .mtg-btn-with-icon.mtg-btn-with-icon-dropdown,
+.mtg-list-actions-caret-end .mtg-btn-with-icon.mtg-btn-with-icon-dropdown {
 	display: grid;
 	grid-template-columns: 1em 1fr auto;
 	align-items: center;
@@ -4217,7 +4686,7 @@ body {
 	grid-column: 3;
 }
 
-/* "Choose icon" (ListActionsModal), once an icon is chosen: the small "x"
+/* "Icon" (ListActionsModal), once an icon is chosen: the small "x"
    cross takes the 3rd column of the same 1em/1fr/auto grid as the arrow of
    the dropdowns just above, rather than its own margin-left: auto alone in
    a simple flex (which shifted the icon+label group off the real center of
@@ -4227,6 +4696,158 @@ body {
 .mtg-btn-with-icon-dropdown .mtg-btn-with-icon-remove {
 	grid-column: 3;
 	margin-left: 0;
+}
+
+/* The four settings windows, EVERY screen: three columns of exactly the same width, free to shrink below their widest
+   label, which then takes two lines inside the 44px. Needed because all the actions share one grid, where the widest
+   button of a column sets it for every row: with plain `1fr` and one-line labels the grid stuck out of the window, on a
+   tablet (Obsidian pads a touch button 20px a side, hence the 0.5em) and on a computer in a window under about 620px.
+   The phone rules further down are more specific and override these. */
+.mtg-entity-settings-modal .mtg-list-actions-wrap-row {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.mtg-entity-settings-modal :is(.mtg-list-actions-action-row, .mtg-list-actions-wrap-row) .mtg-btn-with-icon {
+	min-width: 0;
+	padding: 0 0.5em;
+	white-space: normal;
+	line-height: 1.2;
+	text-align: center;
+}
+
+.mtg-entity-settings-modal .mtg-btn-with-icon svg {
+	flex-shrink: 0;
+}
+
+/* PHONE: the four settings windows (list, wantlist, deck, Inbox) fill the screen, and their buttons go two per row, all
+   of the same width: three per row did not fit a 390px screen (the third one left the window). `.mtg-entity-settings-modal`
+   is on their modalEl only: a dozen other windows share `.mtg-list-actions-modal` and do not change. A tablet and a
+   computer are not `.is-phone`. Bench: tools/harness/ab/settings-phone.html. */
+.is-phone .modal.mtg-entity-settings-modal {
+	width: 100%;
+	max-width: none;
+	height: 100%;
+	max-height: none;
+	border-radius: 0;
+	overflow: hidden;
+}
+
+/* The content is the one scroller. The status bar and the home indicator are drawn over a full-screen window, hence
+   the safe areas. */
+.is-phone .modal.mtg-entity-settings-modal .modal-content {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-x: hidden;
+	overflow-y: auto;
+	padding: calc(var(--safe-area-inset-top, 0px) + 1.25em) 1em calc(var(--safe-area-inset-bottom, 0px) + 1em);
+	/* No scrollbar, as in the card detail window: the Android WebView draws one that takes its width from the buttons
+	   of a window long enough to scroll. A touch screen scrolls without it. */
+	scrollbar-width: none;
+}
+
+.is-phone .modal.mtg-entity-settings-modal .modal-content::-webkit-scrollbar {
+	display: none;
+}
+
+/* In a column of fixed height every child keeps its own height. Not shrinking: a child that scrolls by itself could be
+   squeezed to nothing. Not growing: .mtg-search-field says flex: 1, and two fields (a deck's name and format) shared
+   the empty height of a full screen between them, with large gaps. */
+.is-phone .modal.mtg-entity-settings-modal .modal-content > * {
+	flex: 0 0 auto;
+}
+
+/* The title leaves room for the round cross. */
+.is-phone .modal.mtg-entity-settings-modal .modal-content > h2:first-child {
+	margin-top: 0;
+	padding-right: calc(var(--mtg-ctl-xl) + 0.5em);
+}
+
+/* The round cross, 44px like the other full-screen windows of a phone, under the status bar. It is a child of the
+   window, which does not scroll. */
+.is-phone .modal.mtg-entity-settings-modal > .mtg-card-detail-close-btn {
+	top: calc(var(--safe-area-inset-top, 0px) + 1em);
+	width: var(--mtg-ctl-xl);
+	height: var(--mtg-ctl-xl);
+}
+
+.is-phone .modal.mtg-entity-settings-modal > .mtg-card-detail-close-btn svg {
+	width: 24px;
+	height: 24px;
+}
+
+/* A solid strip behind the status bar: the content scrolls under it. */
+.is-phone .modal.mtg-entity-settings-modal::after {
+	content: "";
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	z-index: 2;
+	height: var(--safe-area-inset-top, 0px);
+	background: inherit;
+	pointer-events: none;
+}
+
+/* A column does not merge the margins of two neighbours as the block layout of a computer does: after a field or a row
+   of buttons, which already end with 24px, the next section title was 24px further down than meant. */
+.is-phone .mtg-entity-settings-modal :is(.mtg-search-field, .mtg-svg-btn-row) + .mtg-list-actions-section-title {
+	margin-top: 0;
+}
+
+/* Two columns of exactly the same width, whatever the labels (minmax(0, …): a long one cannot widen its column). */
+.is-phone .mtg-entity-settings-modal :is(.mtg-list-actions-action-row, .mtg-list-actions-wrap-row) {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* A little less padding still than on a tablet: "Merge duplicates" and "Copy to clipboard" stay on one line at 360px. On
+   a narrower phone they take two. */
+.is-phone .mtg-entity-settings-modal :is(.mtg-list-actions-action-row, .mtg-list-actions-wrap-row) .mtg-btn-with-icon {
+	padding: 0 0.3em;
+}
+
+/* The arrow of Export and Import at the right edge in all four windows, as in a list's. */
+.is-phone .mtg-entity-settings-modal .mtg-list-actions-wrap-row .mtg-btn-with-icon.mtg-btn-with-icon-dropdown {
+	display: grid;
+	grid-template-columns: 1em 1fr auto;
+	align-items: center;
+}
+
+/* The sub-screens use the whole height: their own scrolling area takes what is left of the screen, so that the row of
+   Save / Cancel under it sits at the bottom. The 14em are its floor on a short screen (a phone in landscape), where
+   the whole window scrolls instead. */
+.is-phone .modal.mtg-entity-settings-modal .modal-content > :is(.mtg-cover-picker-grid, .mtg-copy-card-gallery, .mtg-icon-picker-body, .mtg-set-review-body) {
+	flex: 1 0 14em;
+	height: auto;
+	min-height: 0;
+	max-height: none;
+}
+
+/* A few cards must stay at the top of the taller grid, not be stretched down it. */
+.is-phone .mtg-entity-settings-modal .mtg-cover-picker-grid {
+	align-content: start;
+}
+
+.is-phone .mtg-entity-settings-modal .mtg-set-review-body {
+	display: flex;
+	flex-direction: column;
+}
+
+.is-phone .mtg-entity-settings-modal .mtg-set-review-toggle {
+	align-self: flex-start;
+	flex-shrink: 0;
+}
+
+.is-phone .mtg-entity-settings-modal .mtg-set-review-rows {
+	flex: 1 1 0;
+	min-height: 0;
+	max-height: none;
+}
+
+.is-phone .mtg-entity-settings-modal .mtg-set-review-body > .mtg-list-actions-save-row {
+	flex-shrink: 0;
 }
 
 .mtg-ribbon-icon svg,
@@ -4499,7 +5120,7 @@ body {
    BEFORE the rest of the header in the DOM while being handled separately)
    — the real solution is not a better join between two layers, it is that
    there be only ONE element.
-   The "← Back to X" button is therefore now an ordinary child of THIS
+   The back button is therefore now an ordinary child of THIS
    header (see .mtg-detail-header-banner further down, built in
    renderListDetail/renderDeckDetail/renderWantlistDetail like the rest of
    its content) — there is no second sticky element to synchronize anymore,
@@ -4678,6 +5299,10 @@ body.is-phone.is-floating-nav:not(.mtg-hide-obsidian-bars) .workspace-leaf-conte
 	padding-bottom: 0;
 }
 
+.is-tablet .workspace-leaf-content[data-type="mtg-collection-view"] .view-content {
+	padding-bottom: max(0px, max(var(--size-4-8), var(--safe-area-inset-bottom, 0px)) - var(--keyboard-height, 0px));
+}
+
 .mtg-deck-title-row {
 	display: flex;
 	align-items: center;
@@ -4714,6 +5339,105 @@ body.is-phone.is-floating-nav:not(.mtg-hide-obsidian-bars) .workspace-leaf-conte
 	margin-top: 0.1em;
 }
 
+/* The second line under the name of an open list, deck or wantlist: its value.
+   The space above it keeps the pill of the price change (over a cover) off the
+   counts. */
+.mtg-detail-title-value {
+	margin-top: 0.25em;
+}
+
+/* The 7-day price change next to the total of a list or deck (core/price-trend.ts): green up, red down, blue when it hardly moved. Empty, it takes
+   no room; it never breaks in the middle. */
+.mtg-price-trend {
+	display: inline-block;
+	margin-left: 0.5em;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.mtg-price-trend:empty {
+	display: none;
+}
+
+/* The arrow of a rise or a fall is drawn, not typed: the triangle characters come from a different symbol font on each device, and on Android they stood
+   taller and almost twice as wide as the figures beside them. 0.62em wide and 0.5em high, a little under the figures. */
+.mtg-price-trend-arrow {
+	display: inline-block;
+	margin-right: 0.35em;
+	border-right: 0.31em solid transparent;
+	border-left: 0.31em solid transparent;
+	vertical-align: 0.1em;
+}
+
+.mtg-price-trend.is-up .mtg-price-trend-arrow,
+.mtg-price-trend.is-loading .mtg-price-trend-arrow {
+	border-bottom: 0.5em solid currentColor;
+}
+
+.mtg-price-trend.is-down .mtg-price-trend-arrow {
+	border-top: 0.5em solid currentColor;
+}
+
+/* The stand-in that holds the figure's place while its prices are read. */
+.mtg-price-trend.is-loading {
+	visibility: hidden;
+}
+
+.mtg-price-trend.is-up {
+	color: var(--text-success);
+}
+
+.mtg-price-trend.is-down {
+	color: var(--text-error);
+}
+
+.mtg-price-trend.is-flat {
+	color: var(--color-blue);
+}
+
+/* The light theme's green is too pale for small text on white (contrast 2.6): darkened. Over a cover, the rules below win. */
+.theme-light .mtg-price-trend.is-up {
+	color: color-mix(in srgb, var(--text-success) 70%, #000);
+}
+
+/* Over a cover the background is any artwork under a half-black scrim, a mid grey at worst, on which no colour reads: its own dark pill, with light
+   shades, the same in both themes. */
+/* The same over a gallery tile that is dark whatever the theme: a cover (the content follows its background layer), the Inbox's accent colour, the dark
+   grey of "All cards". */
+.mtg-detail-header-banner.has-cover .mtg-price-trend,
+.mtg-set-tile-bg ~ .mtg-set-tile-content .mtg-price-trend,
+.mtg-set-tile-inbox .mtg-price-trend,
+.mtg-set-tile-all-cards .mtg-price-trend {
+	/* A little more above than below, for the look of the text inside the pill: this value is the author's choice by eye, not a computed centring. */
+	padding: 0.23em 0.75em 0.2em;
+	line-height: 1.25;
+	border-radius: 999px;
+	background: rgba(0, 0, 0, 0.65);
+	text-shadow: none;
+}
+
+.mtg-detail-header-banner.has-cover .mtg-price-trend.is-up,
+.mtg-set-tile-bg ~ .mtg-set-tile-content .mtg-price-trend.is-up,
+.mtg-set-tile-inbox .mtg-price-trend.is-up,
+.mtg-set-tile-all-cards .mtg-price-trend.is-up {
+	color: #5fe08a;
+}
+
+.mtg-detail-header-banner.has-cover .mtg-price-trend.is-down,
+.mtg-set-tile-bg ~ .mtg-set-tile-content .mtg-price-trend.is-down,
+.mtg-set-tile-inbox .mtg-price-trend.is-down,
+.mtg-set-tile-all-cards .mtg-price-trend.is-down {
+	color: #ff948c;
+}
+
+.mtg-detail-header-banner.has-cover .mtg-price-trend.is-flat,
+.mtg-set-tile-bg ~ .mtg-set-tile-content .mtg-price-trend.is-flat,
+.mtg-set-tile-inbox .mtg-price-trend.is-flat,
+.mtg-set-tile-all-cards .mtg-price-trend.is-flat {
+	color: #7cc4ff;
+}
+
 /* Centers the title/subtitle block in the fixed header of the 3 detail
    sections (List/Deck/Wantlist) — explicitly requested, screenshot in
    support (Archidekt style). Selector scoped to .mtg-detail-sticky-header:
@@ -4728,7 +5452,7 @@ body.is-phone.is-floating-nav:not(.mtg-hide-obsidian-bars) .workspace-leaf-conte
 	text-align: center;
 }
 
-/* .mtg-detail-header-banner now groups the "← Back to X" button AND the
+/* .mtg-detail-header-banner now groups the back button AND the
    title row in ONE SINGLE element (see the comment of
    .mtg-detail-sticky-header above for why — old design with two separate
    elements, abandoned after three join bugs). This element ALWAYS exists
@@ -4858,9 +5582,18 @@ body.is-phone {
 	z-index: 2;
 }
 
-/* L (36px). Doubled class: on a phone Obsidian's own `button:not(.clickable-icon)` gives a 44px height that a single class would lose to. */
+/* A round arrow button, L (36px). Doubled class: on a phone Obsidian's own `button:not(.clickable-icon)` gives a 44px height and 20px of side padding, that a single
+   class would lose to. It keeps Obsidian's native button background on purpose: opaque, so the arrow stays legible over any cover, in both themes. */
 .mtg-back-btn.mtg-back-btn {
+	width: var(--mtg-ctl-l);
 	height: var(--mtg-ctl-l);
+	border-radius: 50%;
+}
+
+/* Tripled class: on a TABLET (iPad included) Obsidian has `.is-tablet button:not(.clickable-icon) { padding: 4px 20px }`, which outranks a doubled class. 40px of side
+   padding in a 36px button made it oval (40px wide) and left the arrow no width at all. */
+.mtg-back-btn.mtg-back-btn.mtg-back-btn {
+	padding: 0;
 }
 
 .mtg-detail-header-banner .mtg-title-info {
@@ -4945,6 +5678,18 @@ body.is-phone {
 /* The padding, the internal spacing, the text size and the content of the
    row stay identical to the list view: only the layout in columns changes
    here, not the appearance of each card. */
+
+/* No room for two columns (the view's main area under 850px, whatever the device: view/grid-view-fit.ts puts the class on the view): a chosen grid is laid out
+   exactly as the list — back to .mtg-collection-list's own flex column —, its button is hidden, and the List button is drawn active (further down). The choice
+   itself is kept. */
+.mtg-no-grid-view .mtg-collection-list-grid {
+	display: flex;
+	align-items: stretch;
+}
+
+.mtg-no-grid-view .mtg-view-toggle .mtg-viewmode-btn-grid {
+	display: none;
+}
 
 /* Card view: up to 4 tiles per row, each showing the FULL image of the card (no cropping —
    see .mtg-card-tile-thumb) with the info below, not beside it as in the List/Grid view.
@@ -6159,19 +6904,23 @@ body.is-phone {
 	min-width: 150px;
 }
 
-/* "Group by"/"Sort by" menus (renderGroupSortBar): up to 13 options
-   (SORT_BY_OPTIONS) — beyond the ~8 that 260px lets you see, the rest
-   scrolls with no visual hint (macOS hides the scrollbar as long as you
-   aren't actively scrolling), and "Type" (always last, the list being sorted
-   alphabetically) paid the price on the deck side (11 options with
-   "Function" in addition - reported as "Group by Type" missing whereas the
-   option exists). This picker is anchored in the sticky header, always close
-   to the top of the window, so raising the limit doesn't risk pushing the
-   menu off-screen as it would for a generic picker anchored lower in a long
-   list. min() keeps a safety net on a very short window rather than a fixed
-   max-height that could exceed the screen. */
-.mtg-groupsort-picker-menu {
-	max-height: min(460px, 70vh);
+/* The "Group by"/"Sort by" menus (openPickerMenu with keepInWindow: renderGroupSortBar and the missing-cards
+   window), up to 15 rows. Every row must be reachable: at 260px, or at any fixed limit, the rows past it scroll
+   with no visual hint (macOS hides the scrollbar as long as you aren't actively scrolling), and "Type" (last, the
+   list being alphabetical) paid the price: reported as "Group by Type" missing whereas the option exists. So the
+   menu has no limit but the window's. It opens under its button (--mtg-menu-below); when its full height
+   (--mtg-menu-height) does not fit there, it moves up until its bottom is 8px above the bottom of the screen; in a
+   window smaller than itself it starts at the top and scrolls. Both variables come from openPickerMenu; the safe
+   areas keep it off a phone's status bar and gesture bar. Two classes: this beats .mtg-picker-menu's max-height. */
+.mtg-picker-menu.mtg-picker-menu-in-window {
+	top: max(
+		calc(var(--safe-area-inset-top, 0px) + 8px),
+		min(
+			var(--mtg-menu-below, 0px),
+			calc(100vh - var(--safe-area-inset-bottom, 0px) - 8px - var(--mtg-menu-height, 0px))
+		)
+	);
+	max-height: calc(100vh - var(--safe-area-inset-top, 0px) - var(--safe-area-inset-bottom, 0px) - 16px);
 }
 
 .mtg-picker-item {
@@ -7533,7 +8282,7 @@ body.is-phone {
 	}
 }
 
-.is-phone .modal.mtg-card-detail-modal-frame {
+.modal.mtg-card-detail-modal-frame.mtg-card-full-screen {
 	width: 100%;
 	max-width: none;
 	height: 100%;
@@ -7541,7 +8290,7 @@ body.is-phone {
 	border-radius: 0;
 }
 
-.is-phone .mtg-card-detail-modal.mtg-card-detail-modal-fixed-height {
+.mtg-card-full-screen .mtg-card-detail-modal.mtg-card-detail-modal-fixed-height {
 	height: 100%;
 	max-height: none;
 	border-radius: 0;
@@ -7551,34 +8300,59 @@ body.is-phone {
 	overflow: hidden;
 }
 
-.is-phone .mtg-card-detail-modal .mtg-card-detail-nav-header {
+.mtg-card-full-screen .mtg-card-detail-modal .mtg-card-detail-nav-header {
 	grid-template-columns: 44px 1fr 44px;
 }
 
-.is-phone .mtg-card-detail-modal .mtg-card-detail-nav-header .mtg-tile-menu-btn-large {
+.mtg-card-full-screen .mtg-card-detail-modal .mtg-card-detail-nav-header .mtg-tile-menu-btn-large {
 	width: 44px;
 	height: 44px;
 }
 
-.is-phone .mtg-card-detail-modal .mtg-card-detail-nav-header .mtg-tile-menu-btn-large svg {
+.mtg-card-full-screen .mtg-card-detail-modal .mtg-card-detail-nav-header .mtg-tile-menu-btn-large svg {
 	width: 26px;
 	height: 26px;
 }
 
-.is-phone .mtg-card-detail-modal .mtg-card-detail-close-btn {
+.mtg-card-full-screen .mtg-card-detail-modal .mtg-card-detail-close-btn {
 	width: var(--mtg-ctl-xl);
 	height: var(--mtg-ctl-xl);
 }
 
-.is-phone .mtg-card-detail-modal .mtg-card-detail-close-btn svg {
+.mtg-card-full-screen .mtg-card-detail-modal .mtg-card-detail-close-btn svg {
 	width: 24px;
 	height: 24px;
 }
 
 /* Classic layout only: the name row keeps clear of the (now wider) close button, which sits at the same height as the right arrow.
    Art mode puts the row under the banner, full width, away from the button. */
-.is-phone .mtg-card-detail-modal:not(.mtg-card-detail-art-mode) .mtg-card-detail-nav-header {
+.mtg-card-full-screen .mtg-card-detail-modal:not(.mtg-card-detail-art-mode) .mtg-card-detail-nav-header {
 	width: min(560px, 100% - 7.5em);
+}
+
+/* A TABLET's full-screen window is about twice a phone's width. Two things need their own rule there.
+   1. "Copies in lists" shows three tiles per page, which are thirds of the width: five here. */
+.is-tablet .mtg-card-full-screen .mtg-copies-in-lists-tile {
+	flex-basis: calc((100% - 4 * 0.5em) / 5);
+}
+
+/* 2. The classic layout (a card with no art crop) stacks like on a phone held upright, where the `max-width: 560px` query above does it: the card, then its
+   details, in one column that scrolls. */
+.is-tablet .mtg-card-full-screen .mtg-card-detail-modal:not(.mtg-card-detail-art-mode) .mtg-card-detail-layout {
+	grid-template-columns: 1fr;
+	grid-template-rows: auto;
+	overflow-y: auto;
+}
+
+.is-tablet .mtg-card-full-screen .mtg-card-detail-modal:not(.mtg-card-detail-art-mode) .mtg-card-detail-image-column {
+	width: 100%;
+	max-width: 300px;
+	justify-self: center;
+}
+
+.is-tablet .mtg-card-full-screen .mtg-card-detail-modal:not(.mtg-card-detail-art-mode) .mtg-card-detail-panel {
+	max-height: none;
+	overflow-y: visible;
 }
 
 /* ART MODE (class set by draw() when the card has a real art crop, see usesArtHeader): the image is
@@ -7775,7 +8549,7 @@ body.is-phone {
 	flex-direction: row;
 }
 
-.is-phone .mtg-card-detail-art-mode .mtg-card-detail-panel > :nth-child(n+2) {
+.mtg-card-full-screen .mtg-card-detail-art-mode .mtg-card-detail-panel > :nth-child(n+2) {
 	will-change: transform;
 }
 
@@ -9809,7 +10583,8 @@ body.is-phone {
 	background: var(--background-modifier-hover);
 }
 
-.mtg-groupsort-reverse-btn.is-active {
+.mtg-groupsort-reverse-btn.is-active,
+.mtg-no-grid-view .mtg-view-toggle.is-grid-chosen .mtg-viewmode-btn-list {
 	color: var(--mtg-accent, var(--text-accent));
 }
 
@@ -9924,11 +10699,17 @@ body.is-phone {
 
 .is-mobile .mtg-copy-card-tab-btn::after,
 .is-mobile .mtg-export-folder-btn::after,
-.is-mobile .mtg-back-btn::after,
 .is-mobile .mtg-bulk-actions-scroll .mtg-bulk-action-btn::after {
 	content: "";
 	position: absolute;
 	inset: -4px 0;
+}
+
+/* The round back button (L): 4px on all four sides, 44x44. On a phone the banner's side padding is exactly those 4px, so its `overflow: hidden` clips nothing. */
+.is-mobile .mtg-back-btn::after {
+	content: "";
+	position: absolute;
+	inset: -4px;
 }
 
 /* The group-header select button and the Home pills are S controls too (32px): +6px above and below. */
@@ -9956,6 +10737,13 @@ body.is-phone {
 /* The ⋮ in the corner of a list / deck / wantlist tile (S, 32px): its tap area becomes 44x44. The tile starts 6.4px (0.4em) from the button on the top and right, so a 6px box reaches (almost) the
    tile's edge and never leaves it (a box outside it could be clipped). */
 .is-mobile .mtg-set-tile .mtg-tile-menu-btn::after {
+	content: "";
+	position: absolute;
+	inset: -6px;
+}
+
+/* The "+" under a missing card (modals/missing-cards-modal.ts), the same 44px box. */
+.is-mobile .mtg-missing-want::after {
 	content: "";
 	position: absolute;
 	inset: -6px;
@@ -11112,6 +11900,18 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	flex-shrink: 0;
 }
 
+/* The card total in the donut's hole (font sizes are SVG user units: the chart is 120 wide). */
+.mtg-deck-stats-pie-total {
+	fill: var(--text-normal);
+	font-size: 17px;
+	font-weight: 600;
+}
+
+.mtg-deck-stats-pie-unit {
+	fill: var(--text-muted);
+	font-size: 8px;
+}
+
 .mtg-deck-stats-legend {
 	/* 10.5em fits the longest label ("Multicolor", "Uncommon") next to a
 	   four-digit count and its percentage. */
@@ -11467,6 +12267,16 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	font-weight: 700;
 }
 
+.is-tablet .mtg-home-section-wide-blocks {
+	container-type: inline-size;
+}
+
+@container (max-width: 849.98px) {
+	.is-tablet .mtg-home-section.mtg-home-section-wide-blocks .mtg-home-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
 /* -- Overview blocks --
    One block per entity type (Collection/Decks/Wantlists), each with its
    own clickable stat line + its own primary quick action — split out of
@@ -11528,6 +12338,11 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	.mtg-home-section-equal .mtg-home-grid {
 		grid-auto-rows: 1fr;
 		align-items: stretch;
+	}
+
+	.mtg-home-section-equal .mtg-home-grid.mtg-home-halves {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		grid-auto-rows: auto;
 	}
 
 	/* Room for two columns again (a phone in landscape): the grid is back, no dots. */
@@ -12097,9 +12912,9 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 }
 
 /* -- "Insights" section blocks (2026-09-23) --
-   By Color/By Rarity reuse .mtg-deck-stats-* as-is (pie chart + legend,
-   already responsive — see deck-stats-fx.ts/renderColorPieChart), no new
-   CSS needed for those two. Just "Decks to Finish"'s own list below. */
+   "Breakdown" draws with .mtg-deck-stats-* (see deck-stats-fx.ts/
+   renderColorPieChart) plus its own overrides, further down under
+   .mtg-home-breakdown-chart. Here, just "Decks to Finish"'s own list. */
 
 .mtg-home-deck-alert-list {
 	display: flex;
@@ -12185,6 +13000,128 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 .mtg-home-value-tabs {
 	width: fit-content;
 	margin-bottom: 0.8em;
+}
+
+/* On a phone or tablet the four pills were 20px wider each side than on a computer (292px for the row) and ran ~19px out of a
+   ~305px block (two columns of a 626px section), ~44px out of the narrowest one (280px, a small phone): Obsidian's own
+   `button:not(.clickable-icon)` padding beats the pill's 0.7em, which only the height rule above overrides. 0.9em keeps the
+   row at 238px, inside the narrowest block (248px of content). Only this block: the Market trends pills share the class and keep the look
+   validated on touch screens; a computer is untouched (0.7em there already). Four classes: the native rule and `.mobile-tap` must lose. */
+.is-mobile .mtg-home-block .mtg-home-value-tabs .mtg-home-trends-period-btn {
+	padding-left: 0.9em;
+	padding-right: 0.9em;
+}
+
+/* Categorical colours of the donut charts (Home's "Breakdown" tabs: type, finish, language). The light and the dark theme
+   each have their own steps of the same hues, validated against their own surface (the six slots used here, with the
+   wrap-around pair of a ring). The condition tab uses the colours of the condition badges and the colour and rarity tabs
+   their fixed hex: only these are theme-dependent. `-other` is the grey of a catch-all slice. */
+body {
+	--mtg-cat-1: #2a78d6;
+	--mtg-cat-2: #eb6834;
+	--mtg-cat-3: #1baf7a;
+	--mtg-cat-4: #eda100;
+	--mtg-cat-5: #e87ba4;
+	--mtg-cat-6: #008300;
+	--mtg-cat-other: #898781;
+}
+
+body.theme-dark {
+	--mtg-cat-1: #3987e5;
+	--mtg-cat-2: #d95926;
+	--mtg-cat-3: #199e70;
+	--mtg-cat-4: #c98500;
+	--mtg-cat-5: #d55181;
+	--mtg-cat-6: #0ca30c;
+}
+
+/* Home's "Breakdown" block: the tabs (they wrap on a narrow block) and, beside them or under them, the Cards / Value switch. */
+.mtg-home-breakdown-controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5em;
+	margin-bottom: 0.8em;
+}
+
+.mtg-home-breakdown-tabs {
+	flex-wrap: wrap;
+	width: fit-content;
+}
+
+.mtg-home-breakdown-mode {
+	width: fit-content;
+}
+
+/* Same touch-screen padding fix as the Collection value tabs above (Obsidian's own button padding beats the pill's). */
+.is-mobile .mtg-home-block .mtg-home-breakdown-controls .mtg-home-trends-period-btn {
+	padding-left: 0.9em;
+	padding-right: 0.9em;
+}
+
+/* The block's chart (2026-11-28): a larger donut than in Deck stats, and a legend laid out as a table, one thin
+   line under each row and the percentage in a column of its own. No row may wrap: every tab keeps the same
+   number of lines (renderHomeBreakdown), so lines of one height each make charts of one height. */
+.mtg-home-breakdown-chart .mtg-deck-stats-pie-wrap {
+	width: 170px;
+}
+
+.mtg-home-breakdown-chart .mtg-deck-stats-legend {
+	position: relative;
+	/* Wider than the shared 10.5em: there is one more column. */
+	flex-basis: 13.5em;
+	gap: 0;
+}
+
+.mtg-home-breakdown-chart .mtg-deck-stats-legend-row {
+	padding: 0.35em 0;
+	line-height: 1.4;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.mtg-home-breakdown-chart .mtg-deck-stats-legend-row.is-filler {
+	visibility: hidden;
+}
+
+.mtg-home-breakdown-chart .mtg-deck-stats-legend-label {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.mtg-home-breakdown-chart .mtg-deck-stats-legend-count,
+.mtg-home-breakdown-chart .mtg-deck-stats-legend-percent {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+/* A fixed width, wide enough for "100%": it is what lines the two number columns up from one row to the next. */
+.mtg-home-breakdown-chart .mtg-deck-stats-legend-percent {
+	flex-shrink: 0;
+	width: 3.2em;
+	color: var(--text-muted);
+}
+
+/* Nothing to show (no price in "Value"): the message lies over the invisible rows that hold the height. */
+.mtg-home-breakdown-chart .mtg-deck-stats-legend > .mtg-deck-stats-empty {
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+}
+
+.mtg-home-breakdown-chart .mtg-deck-stats-pie-empty {
+	fill: var(--background-modifier-border);
+}
+
+/* The narrow-viewport column of .mtg-deck-stats-pie-row (above, same 420px): the basis would be a height there,
+   and the table keeps the whole width instead of the width of its text, which changes from tab to tab. */
+@media (max-width: 420px) {
+	.mtg-home-breakdown-chart .mtg-deck-stats-legend {
+		flex-basis: auto;
+		align-self: stretch;
+	}
 }
 
 .mtg-home-value-empty,

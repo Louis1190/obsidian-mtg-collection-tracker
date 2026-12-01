@@ -471,6 +471,134 @@ describe("mergeLists", () => {
 	});
 });
 
+describe("a list linked to a set", () => {
+	const dsk = { code: "dsk", name: "Duskmourn: House of Horror" };
+	const dom = { code: "dom", name: "Dominaria" };
+	const list = (p: TestPlugin, id: string): Obj => p.settings.lists.find((l: Obj) => l.id === id)!;
+
+	it("createList with a set keeps it and takes its symbol as the pictogram", () => {
+		const p = plugin();
+		const made = p.createList("Duskmourn", dsk);
+		expect(made).toMatchObject({ name: "Duskmourn", linkedSet: dsk, listIcon: { kind: "set", value: "dsk" } });
+		expect(saves(p)).toBe(1);
+	});
+
+	it("createList without a set adds neither field", () => {
+		const made = plugin().createList("Plain");
+		expect("linkedSet" in made).toBe(false);
+		expect("listIcon" in made).toBe(false);
+	});
+
+	it("stores the code and the name only, not the rest of a Scryfall set", () => {
+		const made = plugin().createList("D", { ...dsk, set_type: "expansion", digital: false } as unknown as typeof dsk);
+		expect(made.linkedSet).toEqual(dsk);
+	});
+
+	it("createList and setListLinkedSet keep the variants choice, and store nothing when the base alone counts", () => {
+		const p = plugin();
+		const all = p.createList("All", { ...dsk, includeVariants: true });
+		expect(all.linkedSet).toEqual({ ...dsk, includeVariants: true });
+		const base = p.createList("Base", { ...dsk, includeVariants: false });
+		expect("includeVariants" in (base.linkedSet as object)).toBe(false);
+		p.setListLinkedSet("lA", { ...dom, includeVariants: true });
+		expect(list(p, "lA").linkedSet).toEqual({ ...dom, includeVariants: true });
+		p.setListLinkedSet("lA", dsk);
+		expect(list(p, "lA").linkedSet).toEqual(dsk);
+	});
+
+	it("setListLinkedSet links, saves once, and keeps a pictogram already chosen", () => {
+		const p = plugin([], { lists: [inbox, { ...listA, listIcon: { kind: "mana", value: "R" } }] });
+		p.setListLinkedSet("lA", dsk);
+		expect(list(p, "lA").linkedSet).toEqual(dsk);
+		expect(list(p, "lA").listIcon).toEqual({ kind: "mana", value: "R" });
+		expect(saves(p)).toBe(1);
+	});
+
+	it("removing the link removes the field and leaves the pictogram", () => {
+		const p = plugin();
+		p.setListLinkedSet("lA", dsk);
+		p.setListLinkedSet("lA", undefined);
+		expect("linkedSet" in list(p, "lA")).toBe(false);
+		expect(list(p, "lA").listIcon).toEqual({ kind: "set", value: "dsk" });
+		expect(saves(p)).toBe(2);
+	});
+
+	it("setListIncludeVariants turns the choice on and off, saving only when it changes", () => {
+		const p = plugin([], { lists: [inbox, { ...listA, linkedSet: { ...dsk } }, listB] });
+		const before = list(p, "lA").linkedSet;
+		p.setListIncludeVariants("lA", false);
+		expect(saves(p)).toBe(0);
+		p.setListIncludeVariants("lA", true);
+		expect(list(p, "lA").linkedSet).toEqual({ ...dsk, includeVariants: true });
+		// The object held elsewhere (an open window) is not changed under it.
+		expect(before).toEqual(dsk);
+		p.setListIncludeVariants("lA", true);
+		p.setListIncludeVariants("lA", false);
+		expect("includeVariants" in (list(p, "lA").linkedSet as object)).toBe(false);
+		expect(saves(p)).toBe(2);
+		// A list without a set, or unknown, is left alone.
+		p.setListIncludeVariants("lB", true);
+		p.setListIncludeVariants("nope", true);
+		expect(list(p, "lB").linkedSet).toBeUndefined();
+		expect(saves(p)).toBe(2);
+	});
+
+	it("never links the Inbox, and an unknown id saves nothing", () => {
+		const p = plugin();
+		p.setListLinkedSet("inbox", dsk);
+		p.setListLinkedSet("nope", dsk);
+		expect("linkedSet" in list(p, "inbox")).toBe(false);
+		expect(saves(p)).toBe(0);
+	});
+
+	it("linkListsToSets links several lists with one save and says how many", () => {
+		const p = plugin();
+		expect(p.linkListsToSets([{ listId: "lA", linkedSet: dsk }, { listId: "lB", linkedSet: dom }])).toBe(2);
+		expect(list(p, "lA").linkedSet).toEqual(dsk);
+		expect(list(p, "lB").linkedSet).toEqual(dom);
+		expect(saves(p)).toBe(1);
+	});
+
+	it("linkListsToSets leaves a list already linked, the Inbox and a deleted list alone", () => {
+		const p = plugin([], { lists: [inbox, { ...listA, linkedSet: dom }] });
+		const done = p.linkListsToSets([
+			{ listId: "lA", linkedSet: dsk },
+			{ listId: "inbox", linkedSet: dsk },
+			{ listId: "gone", linkedSet: dsk },
+		]);
+		expect(done).toBe(0);
+		expect(list(p, "lA").linkedSet).toEqual(dom);
+		expect("linkedSet" in list(p, "inbox")).toBe(false);
+		expect(saves(p)).toBe(0);
+	});
+
+	it("lists linked to the same set merge into a list linked to it", () => {
+		const p = plugin([], { lists: [inbox, { ...listA, linkedSet: dsk }, { ...listB, linkedSet: dsk }] });
+		const merged = p.mergeLists(["lA", "lB"], "Together");
+		expect(merged.linkedSet).toEqual(dsk);
+		expect(merged.listIcon).toEqual({ kind: "set", value: "dsk" });
+	});
+
+	it("the merged list counts the variants only when every merged list did", () => {
+		const counting = { ...dsk, includeVariants: true };
+		const all = plugin([], { lists: [inbox, { ...listA, linkedSet: { ...counting } }, { ...listB, linkedSet: { ...counting } }] });
+		expect(all.mergeLists(["lA", "lB"], "Together").linkedSet).toEqual(counting);
+		for (const [first, second] of [[counting, dsk], [dsk, counting]]) {
+			const mixed = plugin([], { lists: [inbox, { ...listA, linkedSet: { ...first } }, { ...listB, linkedSet: { ...second } }] });
+			expect(mixed.mergeLists(["lA", "lB"], "Together").linkedSet).toEqual(dsk);
+		}
+	});
+
+	it("lists about different sets, or one without a set, merge into a list without one", () => {
+		const differing = plugin([], { lists: [inbox, { ...listA, linkedSet: dsk }, { ...listB, linkedSet: dom }] });
+		expect("linkedSet" in differing.mergeLists(["lA", "lB"], "Together")).toBe(false);
+		const half = plugin([], { lists: [inbox, { ...listA, linkedSet: dsk }, listB] });
+		expect("linkedSet" in half.mergeLists(["lA", "lB"], "Together")).toBe(false);
+		const otherHalf = plugin([], { lists: [inbox, listA, { ...listB, linkedSet: dsk }] });
+		expect("linkedSet" in otherHalf.mergeLists(["lA", "lB"], "Together")).toBe(false);
+	});
+});
+
 describe("copying and moving a card", () => {
 	it("copyCollectionCardToList adds a new row in the target, keeps the original and gives the copy a new id and date", () => {
 		const p = plugin([colCard({ count: 3, dateAdded: 10 })]);

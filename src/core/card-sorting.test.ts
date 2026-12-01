@@ -13,11 +13,17 @@ import {
 	sliceGroupsForRender,
 	compareCardsBy,
 	groupAndSortCards,
+	groupAndSortWithTokensLast,
+	goesWithTokens,
+	isTokenCard,
+	topCountTitle,
 	SortableCard,
 	CardGroup,
 	DECK_GROUP_BY_OPTIONS,
 	DECK_SORT_BY_OPTIONS,
 	WANTLIST_SORT_BY_OPTIONS,
+	WANTLIST_GROUP_BY_OPTIONS,
+	SORT_BY_OPTIONS,
 	GROUP_BY_OPTIONS,
 	estimateStackColumnHeight,
 } from "./card-sorting";
@@ -150,20 +156,25 @@ describe("colorGroupLabel", () => {
 });
 
 describe("deckColorIdentity", () => {
+	const colored = (...colors: string[]) => makeCard({ colors });
+
 	it("returns an empty array for an all-colorless deck", () => {
-		expect(deckColorIdentity([{ colors: [] }, { colors: [] }])).toEqual([]);
+		expect(deckColorIdentity([colored(), colored()])).toEqual([]);
 	});
 
 	it("unions colors across every card, deduplicated", () => {
-		expect(
-			deckColorIdentity([{ colors: ["U"] }, { colors: ["U", "W"] }, { colors: [] }])
-		).toEqual(["W", "U"]);
+		expect(deckColorIdentity([colored("U"), colored("U", "W"), colored()])).toEqual(["W", "U"]);
 	});
 
 	it("sorts the result in canonical WUBRG order regardless of card order", () => {
-		expect(
-			deckColorIdentity([{ colors: ["G"] }, { colors: ["R"] }, { colors: ["W"] }])
-		).toEqual(["W", "R", "G"]);
+		expect(deckColorIdentity([colored("G"), colored("R"), colored("W")])).toEqual(["W", "R", "G"]);
+	});
+
+	it("takes no color from the tokens and the like, which are no part of a deck", () => {
+		const token = makeCard({ colors: ["W"], typeLine: "Token Creature — Soldier", setName: "A Set Tokens" });
+		const art = makeCard({ colors: ["U"], typeLine: "Card // Card", setName: "A Set Art Series" });
+		expect(deckColorIdentity([colored("R"), token, art])).toEqual(["R"]);
+		expect(deckColorIdentity([token, art])).toEqual([]);
 	});
 });
 
@@ -509,5 +520,238 @@ describe("a name sort and a group by name follow the displayed name", () => {
 	it("keeps the English name when no function is given", () => {
 		const groups = groupAndSortCards(cards, "name", "name", false, false, lists, noPrice);
 		expect(groups.map((g) => g.label)).toEqual(["A", "R", "S"]);
+	});
+});
+
+describe("language", () => {
+	const copies = [
+		makeCard({ name: "Opt", language: "ja" }),
+		makeCard({ name: "Shock", language: "" }),
+		makeCard({ name: "Duress", language: "fr" }),
+		makeCard({ name: "Negate", language: "zhs" }),
+		makeCard({ name: "Bolt", language: "fr" }),
+		makeCard({ name: "Abrade", language: "xx" }),
+		makeCard({ name: "Cancel", language: "en" }),
+		makeCard({ name: "Dismiss" }),
+		makeCard({ name: "Essence Scatter", language: "de" }),
+	];
+	const names = (cards: SortableCard[]) => cards.map((c) => c.name);
+
+	it("sorts by the language's English name, then by card name, copies with no language last", () => {
+		// Chinese, English, French, German, Japanese: the NAMES' order, not the codes' (de < en < fr < ja < zhs)
+		expect(names([...copies].sort(compareCardsBy("language", lists, noPrice)))).toEqual([
+			"Negate",
+			"Cancel",
+			"Bolt",
+			"Duress",
+			"Essence Scatter",
+			"Opt",
+			"Abrade",
+			"Dismiss",
+			"Shock",
+		]);
+	});
+
+	it("breaks a tie on the displayed name", () => {
+		const nameOf = (c: SortableCard) => (c.name === "Bolt" ? "Éclair" : c.name);
+		const french = copies.filter((c) => c.language === "fr");
+		expect(names([...french].sort(compareCardsBy("language", lists, noPrice, nameOf)))).toEqual(["Duress", "Bolt"]);
+	});
+
+	it("groups under the language's name, with its code for the flag", () => {
+		const groups = groupAndSortCards(copies, "language", "name", false, false, lists, noPrice);
+		expect(groups.map((g) => [g.label, g.languageKey, g.cards.length])).toEqual([
+			["Chinese (Simplified)", "zhs", 1],
+			["English", "en", 1],
+			["French", "fr", 2],
+			["German", "de", 1],
+			["Japanese", "ja", 1],
+			["No language", undefined, 3],
+		]);
+	});
+
+	it("orders the cards of a language group by the chosen sort", () => {
+		const groups = groupAndSortCards(copies, "language", "name", true, false, lists, noPrice);
+		expect(names(groups.find((g) => g.label === "French")!.cards)).toEqual(["Duress", "Bolt"]);
+	});
+
+	it("reverses the order of the groups", () => {
+		const groups = groupAndSortCards(copies, "language", "name", false, true, lists, noPrice);
+		expect(groups[0].label).toBe("No language");
+		expect(groups[groups.length - 1].label).toBe("Chinese (Simplified)");
+	});
+
+	it("gives a flag key to a group by language only", () => {
+		const groups = groupAndSortCards(copies, "rarity", "name", false, false, lists, noPrice);
+		expect(groups.every((g) => g.languageKey === undefined)).toBe(true);
+	});
+
+	it("is offered for the cards of a list and of a deck, never for wanted cards, which have none", () => {
+		const values = (opts: { value: string }[]) => opts.map((o) => o.value);
+		for (const offered of [GROUP_BY_OPTIONS, DECK_GROUP_BY_OPTIONS, SORT_BY_OPTIONS, DECK_SORT_BY_OPTIONS]) {
+			expect(values(offered)).toContain("language");
+		}
+		expect(values(WANTLIST_GROUP_BY_OPTIONS)).not.toContain("language");
+		expect(values(WANTLIST_SORT_BY_OPTIONS)).not.toContain("language");
+		expect(values(WANTLIST_GROUP_BY_OPTIONS)).toEqual(values(GROUP_BY_OPTIONS).filter((v) => v !== "language"));
+	});
+});
+
+describe("isTokenCard", () => {
+	const is = (typeLine: string, setName = "Dominaria") => isTokenCard({ typeLine, setName });
+
+	it("reads a token or an emblem in the type line, whatever the set it is filed in", () => {
+		expect(is("Token Creature — Goblin")).toBe(true);
+		expect(is("Token Legendary Artifact Creature — Construct")).toBe(true);
+		expect(is("Token Enchantment — Aura Role // Token Enchantment — Aura Role", "The List")).toBe(true);
+		expect(is("Emblem — Ajani")).toBe(true);
+		expect(is("Emblem // Card")).toBe(true);
+	});
+
+	it("takes the helper cards of a token set, which say neither", () => {
+		expect(is("Card", "The Hobbit Tokens")).toBe(true);
+		expect(is("Dungeon", "Adventures in the Forgotten Realms Tokens")).toBe(true);
+	});
+
+	it("calls neither a card nor an art card or a substitute card a token", () => {
+		expect(is("Creature — Goblin")).toBe(false);
+		// A card that makes tokens is not one.
+		expect(is("Sorcery")).toBe(false);
+		expect(is("Card // Card", "Tales of Middle-earth Art Series")).toBe(false);
+		expect(is("Card", "Kamigawa: Neon Dynasty Substitute Cards")).toBe(false);
+		expect(is("")).toBe(false);
+	});
+});
+
+describe("goesWithTokens", () => {
+	const goes = (typeLine: string, setName = "Dominaria") => goesWithTokens({ typeLine, setName });
+
+	it("takes the tokens", () => {
+		expect(goes("Token Creature — Goblin")).toBe(true);
+		expect(goes("Dungeon", "Adventures in the Forgotten Realms Tokens")).toBe(true);
+	});
+
+	it("takes the art cards, substitute cards, minigames and theme cards, whatever their set is called", () => {
+		expect(goes("Card // Card", "Tales of Middle-earth Art Series")).toBe(true);
+		// Scryfall's own spelling of that set.
+		expect(goes("Card", "Marvel Super Heroes Substitue Cards")).toBe(true);
+		expect(goes("Card", "The Lord of the Rings: Tales of Middle-earth Minigames")).toBe(true);
+		expect(goes("Card", "Jumpstart 2022 Front Cards")).toBe(true);
+	});
+
+	it("takes no card one plays with", () => {
+		expect(goes("Creature — Goblin")).toBe(false);
+		expect(goes("Legendary Creature — Cardassian Rogue", "Star Trek")).toBe(false);
+		expect(goes("Instant // Land")).toBe(false);
+		expect(goes("")).toBe(false);
+	});
+});
+
+describe("topCountTitle", () => {
+	const card = { typeLine: "Creature — Goblin", setName: "Dominaria" };
+	const token = { typeLine: "Token Creature — Goblin", setName: "Dominaria Tokens" };
+	const art = { typeLine: "Card // Card", setName: "Tales of Middle-earth Art Series" };
+	const counted = (pool: (typeof card)[]) => {
+		const title = topCountTitle(pool);
+		return { noun: title.noun, count: pool.filter(title.counts).length };
+	};
+
+	it("counts the cards without the last block", () => {
+		expect(counted([card, token, art, card])).toEqual({ noun: "card", count: 2 });
+	});
+
+	it("counts tokens, and calls them so, in a view that holds nothing else", () => {
+		expect(counted([token, token])).toEqual({ noun: "token", count: 2 });
+	});
+
+	it("calls a view of art cards, with or without tokens among them, a view of cards", () => {
+		expect(counted([art, art])).toEqual({ noun: "card", count: 2 });
+		expect(counted([art, token])).toEqual({ noun: "card", count: 2 });
+	});
+
+	it("counts no cards in an empty view", () => {
+		expect(counted([])).toEqual({ noun: "card", count: 0 });
+	});
+});
+
+describe("groupAndSortWithTokensLast", () => {
+	const card = (name: string, collectorNumber: string, extra: Partial<SortableCard> = {}) =>
+		makeCard({ name, collectorNumber, ...extra });
+	const token = (name: string, collectorNumber: string, extra: Partial<SortableCard> = {}) =>
+		card(name, collectorNumber, { typeLine: "Token Creature — Goblin", setName: "Set Tokens", ...extra });
+	const mixed = [
+		card("Ten", "10", { colors: ["W"] }),
+		token("Token two", "2", { colors: ["W"] }),
+		card("One", "1", { colors: ["U"] }),
+		token("Token one", "1"),
+		card("Three", "3", { colors: ["W"] }),
+	];
+	const names = (groups: CardGroup<SortableCard>[]) => groups.map((g) => g.cards.map((c) => c.name));
+
+	it("puts the tokens in a last block of their own instead of among the collector numbers", () => {
+		const groups = groupAndSortWithTokensLast(mixed, mixed, "none", "collectorNumber", false, false, lists, noPrice);
+		expect(names(groups)).toEqual([
+			["One", "Three", "Ten"],
+			["Token one", "Token two"],
+		]);
+		expect(groups.map((g) => !!g.isTokens)).toEqual([false, true]);
+		expect(groups[1].label).toBe("");
+	});
+
+	it("keeps them last when the sort is reversed, and sorts them the same way", () => {
+		const groups = groupAndSortWithTokensLast(mixed, mixed, "none", "collectorNumber", true, false, lists, noPrice);
+		expect(names(groups)).toEqual([
+			["Ten", "Three", "One"],
+			["Token two", "Token one"],
+		]);
+	});
+
+	it("groups the cards only, and keeps the tokens last when the groups are reversed", () => {
+		const groups = groupAndSortWithTokensLast(mixed, mixed, "color", "collectorNumber", false, true, lists, noPrice);
+		expect(groups.map((g) => g.label)).toEqual(["Blue", "White", ""]);
+		expect(names(groups)[2]).toEqual(["Token one", "Token two"]);
+		expect(groups[2].isTokens).toBe(true);
+	});
+
+	it("sends art cards to the last block with the tokens, and groups a list of art cards like any other", () => {
+		const artCard = (name: string, collectorNumber: string) =>
+			card(name, collectorNumber, { typeLine: "Card // Card", setName: "Set Art Series" });
+		const withArt = [...mixed, artCard("Art", "5")];
+		const groups = groupAndSortWithTokensLast(withArt, withArt, "none", "collectorNumber", false, false, lists, noPrice);
+		expect(names(groups)[1]).toEqual(["Token one", "Token two", "Art"]);
+		const artOnly = [artCard("Art two", "2"), artCard("Art one", "1")];
+		const alone = groupAndSortWithTokensLast(artOnly, artOnly, "set", "collectorNumber", false, false, lists, noPrice);
+		expect(alone.map((g) => [g.label, !!g.isTokens])).toEqual([["Set Art Series", false]]);
+	});
+
+	it("groups a view that holds only tokens like any other", () => {
+		const tokens = mixed.filter(isTokenCard);
+		const groups = groupAndSortWithTokensLast(tokens, tokens, "color", "name", false, false, lists, noPrice);
+		expect(groups.map((g) => g.label)).toEqual(["White", "Colorless"]);
+		expect(groups.some((g) => g.isTokens)).toBe(false);
+	});
+
+	it("keeps the two blocks when a search keeps only tokens of a view that holds cards", () => {
+		const found = mixed.filter(isTokenCard);
+		const groups = groupAndSortWithTokensLast(mixed, found, "color", "name", false, false, lists, noPrice);
+		expect(groups.map((g) => [g.label, !!g.isTokens])).toEqual([["", true]]);
+	});
+
+	it("adds no empty block, and nothing at all when a search keeps nothing", () => {
+		const cards = mixed.filter((c) => !isTokenCard(c));
+		expect(groupAndSortWithTokensLast(mixed, cards, "none", "name", false, false, lists, noPrice)).toHaveLength(1);
+		expect(groupAndSortWithTokensLast(mixed, [], "none", "name", false, false, lists, noPrice)).toEqual([]);
+		// An empty view answers what groupAndSortCards answers.
+		expect(groupAndSortWithTokensLast([], [], "none", "name", false, false, lists, noPrice)).toEqual(
+			groupAndSortCards([], "none", "name", false, false, lists, noPrice)
+		);
+	});
+
+	it("stays last through pagination, with its mark", () => {
+		const groups = groupAndSortWithTokensLast(mixed, mixed, "none", "name", false, false, lists, noPrice);
+		expect(sliceGroupsForRender(groups, 3)).toHaveLength(1);
+		const sliced = sliceGroupsForRender(groups, 4);
+		expect(sliced[1].isTokens).toBe(true);
+		expect(sliced[1].cards).toHaveLength(1);
 	});
 });

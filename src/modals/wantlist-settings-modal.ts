@@ -15,7 +15,7 @@ import {
 import {
 	renderNameField,
 	addSectionTitle,
-	createActionRow,
+	createActionGrid,
 	addActionButton,
 	addIoButtons,
 	addMergeDuplicatesButton,
@@ -32,7 +32,7 @@ import {
 // (confirmingDelete/confirmingClear/pickingMergeTarget/pickingCoverImage/pickingIcon)
 // and same icon-picker state (iconPicker); the sub-screens themselves are COMMON to
 // the three settings modals (entity-settings-screens.ts), same "Display settings"
-// section (Choose cover image/Choose icon — see Wantlist.coverCardId/listIcon,
+// section (Cover image / Icon — see Wantlist.coverCardId/listIcon,
 // data-model.ts, added for the occasion as a mirror of CollectionList), same 3 rows
 // of full-width actions (Copy/Move/Delete, Clear/Merge duplicates/Merge wantlists,
 // Export/Copy to clipboard/Import), same "Save and close" at the very bottom. Unlike
@@ -68,6 +68,9 @@ export class WantlistSettingsModal extends Modal {
 		// Round close cross + hiding of Obsidian's native cross, shared by all of
 		// the plugin's modals — see modal-animation.ts.
 		addModalCloseButton(this);
+		// Full screen and two buttons per row on a phone (styles.css), for the four settings windows only: other windows
+		// share .mtg-list-actions-modal.
+		this.modalEl.addClass("mtg-entity-settings-modal");
 		this.draw();
 	}
 
@@ -155,7 +158,7 @@ export class WantlistSettingsModal extends Modal {
 			return;
 		}
 
-		// "Choose cover image" screen (renderCoverPickerScreen, entity-settings-screens.ts).
+		// "Cover image" screen (renderCoverPickerScreen, entity-settings-screens.ts).
 		if (this.pickingCoverImage) {
 			renderCoverPickerScreen(contentEl, {
 				noun: "wantlist",
@@ -178,7 +181,7 @@ export class WantlistSettingsModal extends Modal {
 			return;
 		}
 
-		// "Choose icon" screen (renderIconPickerScreen, entity-settings-screens.ts); its state (current choice, tab,
+		// "Icon" screen (renderIconPickerScreen, entity-settings-screens.ts); its state (current choice, tab,
 		// deduplicated sets) lives in this.iconPicker to survive tab changes.
 		if (this.pickingIcon) {
 			renderIconPickerScreen(contentEl, {
@@ -224,11 +227,11 @@ export class WantlistSettingsModal extends Modal {
 
 		addSectionTitle(contentEl, "Actions");
 
-		// 3 rows of 3 full-width buttons (mtg-list-actions-action-row): Copy/Move/Delete, Clear/Merge duplicates/Merge
-		// wantlists, Export/Copy to clipboard/Import. See entity-settings-controls.ts for what each button does; here
-		// only what is specific to a wantlist.
-		const copyMoveRow = createActionRow(contentEl);
-		addCopyMoveButtons(copyMoveRow, {
+		// One grid, in this order: Copy/Move/Delete, Clear/Merge duplicates/Merge wantlists, Export/Copy to
+		// clipboard/Import (three per row on a computer). See entity-settings-controls.ts for what each button does;
+		// here only what is specific to a wantlist.
+		const actionsRow = createActionGrid(contentEl, { caretAtEnd: true });
+		addCopyMoveButtons(actionsRow, {
 			app: this.app,
 			plugin: this.plugin,
 			noun: "wantlist",
@@ -248,7 +251,7 @@ export class WantlistSettingsModal extends Modal {
 				this.close();
 			},
 		});
-		addActionButton(copyMoveRow, {
+		addActionButton(actionsRow, {
 			icon: "trash-2",
 			label: "Delete wantlist",
 			danger: true,
@@ -260,8 +263,7 @@ export class WantlistSettingsModal extends Modal {
 
 		// Clear empties the wantlist (keeps it, see clearWantlist) via the same full-format confirmation screen as
 		// Delete; Merge wantlists opens the pickingMergeTarget screen above, which delegates to MergeWantlistsModal.
-		const clearMergeRow = createActionRow(contentEl);
-		addActionButton(clearMergeRow, {
+		addActionButton(actionsRow, {
 			icon: "eraser",
 			label: "Clear wantlist",
 			danger: true,
@@ -270,12 +272,12 @@ export class WantlistSettingsModal extends Modal {
 				this.draw();
 			},
 		});
-		addMergeDuplicatesButton(clearMergeRow, {
+		addMergeDuplicatesButton(actionsRow, {
 			noun: "wantlist",
 			merge: () => this.plugin.mergeWantlistDuplicates(wantlist.id),
 			onMerged: () => this.view.render(),
 		});
-		addActionButton(clearMergeRow, {
+		addActionButton(actionsRow, {
 			icon: "git-merge",
 			label: "Merge wantlists",
 			onClick: () => {
@@ -284,8 +286,7 @@ export class WantlistSettingsModal extends Modal {
 			},
 		});
 
-		const ioRow = createActionRow(contentEl);
-		addIoButtons(ioRow, {
+		addIoButtons(actionsRow, {
 			close: () => this.close(),
 			exportCsv: () => this.view.exportWantlistCsv(wantlist.id),
 			exportTxt: () => this.view.exportWantlistTxt(wantlist.id),

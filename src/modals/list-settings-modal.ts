@@ -15,7 +15,7 @@ import {
 import {
 	renderNameField,
 	addSectionTitle,
-	createActionRow,
+	createActionGrid,
 	addActionButton,
 	addIoButtons,
 	addMergeDuplicatesButton,
@@ -23,6 +23,8 @@ import {
 	renderDisplaySettings,
 	renderSaveRow,
 } from "./entity-settings-controls";
+import { chosenSet, renderSetField, renderSetSuggestions, renderSetLinkReviewScreen } from "./set-link-field";
+import type { LinkedSet } from "../core/data-model";
 
 /* -------------------------------------------------------------------------- */
 /*  List actions modal ("...")                                                */
@@ -37,6 +39,9 @@ export class ListSettingsModal extends Modal {
 	private pickingMergeTarget = false;
 	private pickingCoverImage = false;
 	private pickingIcon = false;
+	private reviewingSetLinks = false;
+	// What has been typed in the name field and not saved yet: a redraw (a set linked, an icon chosen) must not lose it.
+	private typedName: string | null = null;
 	// State of the icon picker (current choice, tab, deduplicated sets), see IconPickerState.
 	private iconPicker = newIconPickerState();
 
@@ -54,6 +59,9 @@ export class ListSettingsModal extends Modal {
 		// Round close cross + hiding of Obsidian's native cross, shared by all of
 		// the plugin's modals — see modal-animation.ts.
 		addModalCloseButton(this);
+		// Full screen and two buttons per row on a phone (styles.css), for the four settings windows only: other windows
+		// share .mtg-list-actions-modal.
+		this.modalEl.addClass("mtg-entity-settings-modal");
 		this.draw();
 	}
 
@@ -139,7 +147,7 @@ export class ListSettingsModal extends Modal {
 			return;
 		}
 
-		// "Choose cover image" screen (renderCoverPickerScreen, entity-settings-screens.ts).
+		// "Cover image" screen (renderCoverPickerScreen, entity-settings-screens.ts).
 		if (this.pickingCoverImage) {
 			renderCoverPickerScreen(contentEl, {
 				noun: "list",
@@ -162,7 +170,7 @@ export class ListSettingsModal extends Modal {
 			return;
 		}
 
-		// "Choose icon" screen (renderIconPickerScreen, entity-settings-screens.ts); its state (current choice, tab,
+		// "Icon" screen (renderIconPickerScreen, entity-settings-screens.ts); its state (current choice, tab,
 		// deduplicated sets) lives in this.iconPicker to survive tab changes.
 		if (this.pickingIcon) {
 			renderIconPickerScreen(contentEl, {
@@ -183,9 +191,54 @@ export class ListSettingsModal extends Modal {
 			return;
 		}
 
+		// Every suggested link at once (set-link-field.ts), for the lists that existed before the "Set" field.
+		if (this.reviewingSetLinks) {
+			const done = () => {
+				this.reviewingSetLinks = false;
+				this.draw();
+			};
+			renderSetLinkReviewScreen(contentEl, {
+				plugin: this.plugin,
+				onDone: () => {
+					this.view.render();
+					done();
+				},
+				onCancel: done,
+			});
+			return;
+		}
+
 		contentEl.createEl("h2", { text: "List settings" });
 
-		const nameInput = renderNameField(contentEl, "List name", list.name);
+		const nameInput = renderNameField(contentEl, "List name", this.typedName ?? list.name);
+		nameInput.addEventListener("input", () => (this.typedName = nameInput.value));
+
+		// A choice here acts at once, like the icon and the cover; the whole window is redrawn since linking can give
+		// the list its icon.
+		const changeSet = (linkedSet: LinkedSet | undefined) => {
+			this.plugin.setListLinkedSet(list.id, linkedSet);
+			this.view.render();
+			this.draw();
+		};
+		renderSetField(contentEl, {
+			plugin: this.plugin,
+			selected: list.linkedSet,
+			onChange: changeSet,
+			// No redraw of the window: the box already shows the choice.
+			onVariantsChange: (includeVariants) => {
+				this.plugin.setListIncludeVariants(list.id, includeVariants);
+				this.view.render();
+			},
+		});
+		renderSetSuggestions(contentEl, {
+			plugin: this.plugin,
+			listId: list.id,
+			onLink: (linkedSet) => changeSet(chosenSet(this.plugin, linkedSet)),
+			onReview: () => {
+				this.reviewingSetLinks = true;
+				this.draw();
+			},
+		});
 
 		renderDisplaySettings(contentEl, {
 			noun: "list",
@@ -208,11 +261,11 @@ export class ListSettingsModal extends Modal {
 
 		addSectionTitle(contentEl, "Actions");
 
-		// 3 rows of 3 full-width buttons (mtg-list-actions-action-row): Copy/Move/Delete, Clear/Merge
-		// duplicates/Merge lists, Export/Copy to clipboard/Import. See entity-settings-controls.ts for what each
-		// button does; here only what is specific to a list.
-		const copyMoveRow = createActionRow(contentEl);
-		addCopyMoveButtons(copyMoveRow, {
+		// One grid, in this order: Copy/Move/Delete, Clear/Merge duplicates/Merge lists, Export/Copy to clipboard/Import
+		// (three per row on a computer). See entity-settings-controls.ts for what each button does; here only what is
+		// specific to a list.
+		const actionsRow = createActionGrid(contentEl, { caretAtEnd: true });
+		addCopyMoveButtons(actionsRow, {
 			app: this.app,
 			plugin: this.plugin,
 			noun: "list",
@@ -234,7 +287,7 @@ export class ListSettingsModal extends Modal {
 				this.close();
 			},
 		});
-		addActionButton(copyMoveRow, {
+		addActionButton(actionsRow, {
 			icon: "trash-2",
 			label: "Delete list",
 			danger: true,
@@ -246,8 +299,7 @@ export class ListSettingsModal extends Modal {
 
 		// Clear empties the list (keeps it, see clearList) via the same full-format confirmation screen as Delete;
 		// Merge lists opens the pickingMergeTarget screen above, which delegates to MergeListsModal.
-		const clearMergeRow = createActionRow(contentEl);
-		addActionButton(clearMergeRow, {
+		addActionButton(actionsRow, {
 			icon: "eraser",
 			label: "Clear list",
 			danger: true,
@@ -256,12 +308,12 @@ export class ListSettingsModal extends Modal {
 				this.draw();
 			},
 		});
-		addMergeDuplicatesButton(clearMergeRow, {
+		addMergeDuplicatesButton(actionsRow, {
 			noun: "list",
 			merge: () => this.plugin.mergeListDuplicates(list.id),
 			onMerged: () => this.view.render(),
 		});
-		addActionButton(clearMergeRow, {
+		addActionButton(actionsRow, {
 			icon: "git-merge",
 			label: "Merge lists",
 			onClick: () => {
@@ -270,8 +322,7 @@ export class ListSettingsModal extends Modal {
 			},
 		});
 
-		const ioRow = createActionRow(contentEl);
-		addIoButtons(ioRow, {
+		addIoButtons(actionsRow, {
 			close: () => this.close(),
 			exportCsv: () => this.view.exportListCsv(list.id),
 			exportTxt: () => this.view.exportListTxt(list.id),

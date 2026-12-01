@@ -3,7 +3,7 @@
 /* Pictograms offered for a list, a wantlist or a deck (mana, hybrids, others). */
 /* ---------------------------------------------------------------------------- */
 
-// Mana symbols offered by "Choose icon" (ListSettingsModal) — the 5 colors
+// Mana symbols offered by "Icon" (ListSettingsModal) — the 5 colors
 // + colorless, each a letter recognized by
 // MTGCollectionPlugin.getManaSymbolSvg (Scryfall's /symbology endpoint). No
 // "multicolor" in the sense of the lists' grouping by color (which can show
@@ -87,7 +87,7 @@ export const MANA_ICON_LETTERS: { letter: string; label: string; }[] = [
 	{ letter: "8", label: "8 generic mana" },
 	{ letter: "9", label: "9 generic mana" },
 ];
-// 3rd tab "Other symbol" of "Choose icon" — the Scryfall symbols that have nothing to do with a
+// 3rd tab "Other symbol" of "Icon" — the Scryfall symbols that have nothing to do with a
 // card's mana cost (represents_mana: false on the /symbology endpoint, checked live: 9 in all out
 // of the 84 known symbols), game mechanics found literally printed on a card (tapping/untapping a
 // creature, an energy counter...). Same fetch function as the mana colors above

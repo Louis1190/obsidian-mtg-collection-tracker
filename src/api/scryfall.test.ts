@@ -1280,6 +1280,27 @@ describe("fetchPrintingsOfNames", () => {
 	});
 });
 
+describe("fetchPrintingsOfNames in some sets", () => {
+	const asked = () => new URL((mockRequestUrl.mock.calls[0][0] as any).url).searchParams.get("q");
+
+	it("adds the sets to the search of the names", async () => {
+		mockRequestUrl.mockResolvedValueOnce({ status: 200, json: { data: [] } } as any);
+		await fetchPrintingsOfNames(["Forest"], ["dsk", "2x2"]);
+		expect(asked()).toBe('!"Forest" (e:dsk or e:2x2)');
+	});
+
+	it("keeps only what is a set code, five at most", async () => {
+		mockRequestUrl.mockResolvedValueOnce({ status: 200, json: { data: [] } } as any);
+		await fetchPrintingsOfNames(["Forest", "Island"], ["a b", ") or t:land (", "aaa", "bbb", "ccc", "ddd", "eee", "fff"]);
+		expect(asked()).toBe('(!"Forest" or !"Island") (e:aaa or e:bbb or e:ccc or e:ddd or e:eee)');
+	});
+
+	it("sends nothing when none of the sets asked for is a set code: never every set instead", async () => {
+		expect(await fetchPrintingsOfNames(["Forest"], [") or t:land ("])).toEqual([]);
+		expect(mockRequestUrl).not.toHaveBeenCalled();
+	});
+});
+
 describe("fetchPrintingsOfIllustrations", () => {
 	const A = "190b8aec-3286-4446-91a6-757dc2d7708d";
 	const B = "e36db1dd-2e5b-473b-953b-d768c5c73588";
@@ -1452,9 +1473,16 @@ describe("slimImmutableSnapshot: only the picture sizes and the shop link the pl
 	// The tests use partial entries: the function is generic over the entry it is given.
 	const slim = <T extends object>(entry: T): T => slimImmutableSnapshot(entry as never) as unknown as T;
 
+	// What stays of `fullImages`: the full JPEG at its address, the two retired ones turned into their replacements.
+	const keptImages = {
+		normal: fullImages.normal,
+		small: "https://cards.scryfall.io/thumb/a.webp?1",
+		art_crop: "https://cards.scryfall.io/art/a.webp?1",
+	};
+
 	it("cuts the root pictures and the shops, and keeps everything else", () => {
 		const out = slim({ oracle_text: "x", set: "lea", rarity: "rare", image_uris: fullImages, purchase_uris: fullPurchase });
-		expect(out.image_uris).toEqual({ small: fullImages.small, normal: fullImages.normal, art_crop: fullImages.art_crop });
+		expect(out.image_uris).toEqual(keptImages);
 		expect(out.purchase_uris).toEqual({ tcgplayer: fullPurchase.tcgplayer });
 		expect(out).toMatchObject({ oracle_text: "x", set: "lea", rarity: "rare" });
 	});
@@ -1468,9 +1496,15 @@ describe("slimImmutableSnapshot: only the picture sizes and the shop link the pl
 		});
 		expect(out.card_faces?.[0]).toEqual({
 			name: "Front", oracle_text: "f", artist: "A",
-			image_uris: { small: fullImages.small, normal: fullImages.normal, art_crop: fullImages.art_crop },
+			image_uris: keptImages,
 		});
 		expect(out.card_faces?.[1]).toEqual({ name: "Back", oracle_text: "b", image_uris: { normal: "n" } });
+	});
+
+	it("saves a card as Scryfall sends it from 2027 on under the same three names", () => {
+		const out = slim({ image_uris: { jpeg: "https://cards.scryfall.io/normal/a.jpg?1", grid: "g", thumb: "t", art: "a", display: "d" } });
+		expect(out.image_uris).toEqual({ normal: "https://cards.scryfall.io/normal/a.jpg?1", small: "t", art_crop: "a" });
+		expect(slim(out)).toBe(out);
 	});
 
 	it("does not change its argument", () => {
@@ -1507,5 +1541,35 @@ describe("slimImmutableSnapshot: only the picture sizes and the shop link the pl
 		const before = JSON.stringify(entry).length;
 		const after = JSON.stringify(slim(entry)).length;
 		expect(after).toBeLessThan(before * 0.65);
+	});
+});
+
+describe("a card object after 2027-01-01: no `normal`, `small` or `art_crop` any more", () => {
+	const url = (folder: string, name: string) => `https://cards.scryfall.io/${folder}/front/a/b/${name}.${folder === "normal" ? "jpg" : "webp"}?1`;
+	const pictures = (name: string) => ({ jpeg: url("normal", name), grid: url("grid", name), thumb: url("thumb", name), art: url("art", name) });
+	const single = { image_uris: pictures("one") } as unknown as ScryfallCard;
+	const double = { card_faces: [{ image_uris: pictures("front") }, { artist: "B", image_uris: pictures("back") }] } as unknown as ScryfallCard;
+
+	it("still gives the whole card and its artwork, at the address the full picture always had", () => {
+		expect(getImageUrl(single)).toBe(url("normal", "one"));
+		expect(getArtCropUrl(single)).toBe(url("art", "one"));
+		expect(getImageUrl(double)).toBe(url("normal", "front"));
+		expect(getArtCropUrl(double)).toBe(url("art", "front"));
+	});
+
+	it("still tells a double-faced card from the others, with both faces and the back artwork", () => {
+		expect(getDoubleFacedImages(single as never)).toBeNull();
+		expect(getDoubleFacedImages(double as never)).toEqual({
+			front: url("normal", "front"),
+			back: url("normal", "back"),
+			backArt: url("art", "back"),
+			backArtist: "B",
+		});
+	});
+
+	it("falls back on the thumbnail, then on nothing, when a card has no full picture", () => {
+		expect(getImageUrl({ image_uris: { thumb: "t" } })).toBe("t");
+		expect(getImageUrl({})).toBe("");
+		expect(getArtCropUrl({})).toBe("");
 	});
 });

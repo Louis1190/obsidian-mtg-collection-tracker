@@ -368,6 +368,54 @@ describe("CSV into a collection (importCsv)", () => {
 		expect(p.settings.collection[0]).toMatchObject({ finish: "regular", language: "" });
 	});
 
+	// What other collection apps export: the language and the condition as English words, "-" for a custom price nobody set, and
+	// several columns written twice (the first one of a name is the one read).
+	const otherAppHeader =
+		"Quantity,Card Name,Set,Set Code,Number,Foil/Etched,Unit Price,Total Price,Custom Price,Scryfall Id,Language,Foil/Etched,Quantity,Condition,Set";
+
+	it("reads a file from another collection app: the language and condition words become the plugin's codes, and the '-' custom price is no price", async () => {
+		scryfallKnows(["s1", "s2", "s3", "s4"]);
+		const p = plugin();
+		const csv = [
+			otherAppHeader,
+			'2,Tymna the Weaver,Commander 2016,C16,48,foil,"€ 27,04","€ 54,09",-,s1,French,foil,2,Light Played,Commander 2016',
+			"1,Plaguebearer,Exodus,EXO,71,,\"€ 0,10\",\"€ 0,10\",-,s2,English,,1,Near Mint,Exodus",
+			"1,Ancient Den,Mirrodin,MRD,278,,\"€ 1,00\",\"€ 1,00\",-,s3,Chinese Traditional,,1,Damaged,Mirrodin",
+			"1,Island,Mirrodin,MRD,300,,\"€ 0,10\",\"€ 0,10\",-,s4,,,1,,Mirrodin",
+		].join("\n");
+		const r = await p.importCsv(csv, progress(), "lA");
+		expect(r).toEqual({ added: 4, updated: 0, skipped: 0 });
+		expect(byScryfallId(p.settings.collection, "s1")).toMatchObject({ count: 2, finish: "foiled", language: "fr", condition: "LP", customPrice: "" });
+		expect(byScryfallId(p.settings.collection, "s2")).toMatchObject({ finish: "regular", language: "en", condition: "NM", customPrice: "" });
+		expect(byScryfallId(p.settings.collection, "s3")).toMatchObject({ language: "zht", condition: "PO", customPrice: "" });
+		expect(byScryfallId(p.settings.collection, "s4")).toMatchObject({ language: "", condition: "", customPrice: "" });
+	});
+
+	it("a language or condition written as a word merges with the copy already stored under its code", async () => {
+		scryfallKnows(["s1"]);
+		const p = plugin({ collection: [colCard({ id: "have", scryfallId: "s1", listId: "lA", finish: "regular", language: "fr", condition: "LP", count: 2 })] });
+		const r = await p.importCsv(`${header}\n1,Bolt,,,,French,Light Played,s1\n1,Bolt,,,,fr,lp,s1\n1,Bolt,,,,French,Near Mint,s1`, progress(), "lA");
+		expect(r).toEqual({ added: 1, updated: 2, skipped: 0 });
+		expect(p.settings.collection).toHaveLength(2);
+		expect(byScryfallId(p.settings.collection, "s1")).toMatchObject({ id: "have", count: 4 });
+	});
+
+	it("a condition the scale has no tier for is no condition, never kept as typed", async () => {
+		scryfallKnows(["s1"]);
+		const p = plugin();
+		await p.importCsv(`${header}\n1,Bolt,,,,,Heavily Played,s1`, progress(), "lA");
+		expect(p.settings.collection[0].condition).toBe("");
+	});
+
+	it("keeps a custom price that was typed, and drops only a placeholder made of dashes", async () => {
+		scryfallKnows(["s1", "s2", "s3"]);
+		const p = plugin();
+		await p.importCsv("Name,Scryfall ID,Custom Price\nBolt,s1,45.5\nBolt,s2,-\nBolt,s3,about 10", progress(), "lA");
+		expect(byScryfallId(p.settings.collection, "s1").customPrice).toBe("45.5");
+		expect(byScryfallId(p.settings.collection, "s2").customPrice).toBe("");
+		expect(byScryfallId(p.settings.collection, "s3").customPrice).toBe("about 10");
+	});
+
 	it("reads grading and custom price columns, keeping only a known company and a numeric grade", async () => {
 		scryfallKnows(["s1", "s2"]);
 		const p = plugin();
@@ -592,6 +640,15 @@ describe("CSV into one deck (importDeckCsv)", () => {
 		expect(deckCards(p)[0].gradingGrade).toBeUndefined();
 	});
 
+	it("reads such a file like the collection import does: words become codes, '-' is no custom price, an unknown condition is none", async () => {
+		scryfallKnows(["s1", "s2"]);
+		const p = plugin();
+		const csv = "Quantity,Card Name,Foil/Etched,Custom Price,Scryfall Id,Language,Condition\n2,Bolt,foil,-,s1,French,Played\n1,Bolt,,-,s2,German,Heavily Played";
+		await p.importDeckCsv("d1", csv, progress());
+		expect(byScryfallId(deckCards(p), "s1")).toMatchObject({ count: 2, finish: "foiled", language: "fr", condition: "PL", customPrice: "" });
+		expect(byScryfallId(deckCards(p), "s2")).toMatchObject({ language: "de", condition: "", customPrice: "" });
+	});
+
 	it("resolves a row with no Scryfall id by name and skips what Scryfall does not know", async () => {
 		searchKnows({ bolt: "s1" });
 		scryfallKnows(["s1"]);
@@ -610,6 +667,132 @@ describe("CSV into one deck (importDeckCsv)", () => {
 		const p = plugin();
 		await p.importDeckCsv("d1", `${header}\n${qty},Bolt,,,,,,s1`, progress());
 		expect(deckCards(p)[0].count).toBe(stored);
+	});
+});
+
+// What a file says about WHERE a card goes ("List Name" of other apps, "List" of this plugin's own export) and WHEN it was entered
+// ("Creation Date" of other apps): read by the CSV importers, the list only when no target list was chosen.
+describe("the lists and the dates a CSV file names", () => {
+	const TODAY = Date.UTC(2026, 10, 24, 12, 0, 0);
+	beforeEach(() => vi.setSystemTime(TODAY));
+	const listsOf = (p: TestPlugin) => p.settings.lists.map((l: Obj) => l.name);
+	const listNamed = (p: TestPlugin, name: string): Obj => p.settings.lists.find((l: Obj) => l.name === name)!;
+
+	describe("list names (importCsv without a target list)", () => {
+		const header = "Quantity,Card Name,Set Code,Number,Scryfall Id,List Name";
+
+		it("creates one list per List Name and files each card in its own, reusing a list that already has that name", async () => {
+			scryfallKnows(["s1", "s2", "s3", "s4"]);
+			const p = plugin();
+			const csv = [
+				header,
+				"2,A,fem,1,s1,1994 - Fallen Empires",
+				"1,B,fem,2,s2,1994 - Fallen Empires",
+				"1,C,tmp,3,s3,1997 - Tempest",
+				"1,D,lea,4,s4,Alpha",
+			].join("\n");
+			const r = await p.importCsv(csv, progress());
+			expect(r).toEqual({ added: 4, updated: 0, skipped: 0, lists: 3 });
+			expect(listsOf(p)).toEqual(["Alpha", "1994 - Fallen Empires", "1997 - Tempest"]);
+			expect(byScryfallId(p.settings.collection, "s1").listId).toBe(listNamed(p, "1994 - Fallen Empires").id);
+			expect(byScryfallId(p.settings.collection, "s2").listId).toBe(listNamed(p, "1994 - Fallen Empires").id);
+			expect(byScryfallId(p.settings.collection, "s3").listId).toBe(listNamed(p, "1997 - Tempest").id);
+			expect(byScryfallId(p.settings.collection, "s4").listId).toBe("lA");
+		});
+
+		it("files a row with an empty List Name in a list named after its set, like a file with no list column", async () => {
+			scryfallKnows({ s1: { set_name: "Tempest" }, s2: { set_name: "Tempest" } });
+			const p = plugin();
+			const r = await p.importCsv(`${header}\n1,A,tmp,1,s1,Mine\n1,B,tmp,2,s2,`, progress());
+			expect(r.lists).toBe(2);
+			expect(listsOf(p)).toEqual(["Alpha", "Mine", "Tempest"]);
+			expect(byScryfallId(p.settings.collection, "s2").listId).toBe(listNamed(p, "Tempest").id);
+		});
+
+		it("reads the 'List' column of this plugin's own export the same way, and trims the name", async () => {
+			scryfallKnows(["s1"]);
+			const p = plugin();
+			await p.importCsv("Name,Scryfall ID,List\nBolt,s1,  Mine  ", progress());
+			expect(listsOf(p)).toEqual(["Alpha", "Mine"]);
+			expect(p.settings.collection[0].listId).toBe(listNamed(p, "Mine").id);
+		});
+
+		it("puts the cards of a list named 'Inbox' in the Inbox that exists, never in a second list of that name", async () => {
+			scryfallKnows(["s1"]);
+			const p = plugin({ lists: [{ id: "lA", name: "Alpha", dateCreated: 1 }, { id: "ib", name: "Inbox", isInbox: true, dateCreated: 1 }] });
+			await p.importCsv("Name,Scryfall ID,List\nBolt,s1,Inbox", progress());
+			expect(p.settings.lists).toHaveLength(2);
+			expect(p.settings.collection[0].listId).toBe("ib");
+		});
+
+		it("with a target list, every card goes to it whatever the file says: no list is created and no list count is given", async () => {
+			scryfallKnows(["s1", "s2"]);
+			const p = plugin();
+			const r = await p.importCsv(`${header}\n1,A,fem,1,s1,Somewhere\n1,B,fem,2,s2,Elsewhere`, progress(), "lA");
+			expect(r).toEqual({ added: 2, updated: 0, skipped: 0 });
+			expect(r).not.toHaveProperty("lists");
+			expect(listsOf(p)).toEqual(["Alpha"]);
+			expect(p.settings.collection.map((c: Obj) => c.listId)).toEqual(["lA", "lA"]);
+		});
+
+		it("merges a card that the file lists twice in one list, and counts that list once", async () => {
+			scryfallKnows(["s1"]);
+			const p = plugin();
+			const r = await p.importCsv(`${header}\n1,A,fem,1,s1,Mine\n2,A,fem,1,s1,Mine`, progress());
+			expect(r).toEqual({ added: 1, updated: 1, skipped: 0, lists: 1 });
+			expect(p.settings.collection).toHaveLength(1);
+			expect(p.settings.collection[0].count).toBe(3);
+		});
+	});
+
+	describe("Creation Date becomes the date a card was added", () => {
+		const local = (y: number, m: number, d: number, h = 0, mi = 0, sec = 0) => new Date(y, m - 1, d, h, mi, sec).getTime();
+
+		it("is read for a new card of a collection list, in this device's time, while the card stays the newest write for the sync", async () => {
+			scryfallKnows(["s1"]);
+			const p = plugin();
+			await p.importCsv("Name,Scryfall ID,Creation Date\nBolt,s1,2026-05-27T23:59:57", progress(), "lA");
+			expect(p.settings.collection[0].dateAdded).toBe(local(2026, 5, 27, 23, 59, 57));
+			expect(p.settings.collection[0].dateModified).toBe(TODAY);
+		});
+
+		it("also answers to a 'Date Added' column", async () => {
+			scryfallKnows(["s1"]);
+			const p = plugin();
+			await p.importCsv("Name,Scryfall ID,Date Added\nBolt,s1,2026-05-27", progress(), "lA");
+			expect(p.settings.collection[0].dateAdded).toBe(Date.UTC(2026, 4, 27));
+		});
+
+		it("uses the moment of the import when the cell is empty, is not a date, is from before Magic, and caps a future date at it", async () => {
+			scryfallKnows(["s1", "s2", "s3", "s4", "s5"]);
+			const p = plugin();
+			await p.importCsv(
+				"Name,Scryfall ID,Creation Date\nA,s1,\nB,s2,yesterday\nC,s3,1980-01-01\nD,s4,2099-01-01T00:00:00\nE,s5,05/06/2026",
+				progress(),
+				"lA"
+			);
+			expect(p.settings.collection.map((c: Obj) => c.dateAdded)).toEqual([TODAY, TODAY, TODAY, TODAY, TODAY]);
+		});
+
+		it("leaves the date added of a card that is already in the list as it was, and only adds the quantity", async () => {
+			scryfallKnows(["s1"]);
+			const p = plugin({ collection: [colCard({ id: "have", scryfallId: "s1", listId: "lA", finish: "regular", language: "", condition: "", count: 1, dateAdded: 111 })] });
+			await p.importCsv("Name,Scryfall ID,Creation Date\nBolt,s1,2026-05-27T23:59:57", progress(), "lA");
+			expect(p.settings.collection).toHaveLength(1);
+			expect(p.settings.collection[0]).toMatchObject({ id: "have", count: 2, dateAdded: 111 });
+		});
+
+		it("is read by the deck and the wantlist importers too", async () => {
+			scryfallKnows(["s1"]);
+			const csv = "Name,Scryfall ID,Creation Date\nBolt,s1,2026-05-27T23:59:57";
+			const p = plugin();
+			await p.importDeckCsv("d1", csv, progress());
+			await p.importWantlistCsv(csv, progress(), "wA");
+			expect(deckCards(p)[0].dateAdded).toBe(local(2026, 5, 27, 23, 59, 57));
+			expect(p.settings.wantlist[0].dateAdded).toBe(local(2026, 5, 27, 23, 59, 57));
+			expect(deckCards(p)[0].dateModified).toBe(TODAY);
+			expect(p.settings.wantlist[0].dateModified).toBe(TODAY);
+		});
 	});
 });
 

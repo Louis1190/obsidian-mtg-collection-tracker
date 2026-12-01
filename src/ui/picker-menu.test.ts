@@ -16,6 +16,9 @@ function installHelpers(win: Window) {
 	proto.addClass = function (this: HTMLElement, c: string) {
 		this.classList.add(c);
 	};
+	proto.setCssProps = function (this: HTMLElement, props: Record<string, string>) {
+		for (const [name, value] of Object.entries(props)) this.style.setProperty(name, value);
+	};
 }
 
 beforeEach(() => {
@@ -204,5 +207,63 @@ describe("openPickerMenu from a popout window", () => {
 		openPickerMenu(main, items());
 		expect(menusIn(doc)).toBe(0);
 		expect(menusIn(document)).toBe(1);
+	});
+});
+
+// jsdom lays nothing out, so the menu's sizes are stood in for: 30px a row and 8px of padding for the content, 2px of borders, and a box
+// that something limits to 100px. WHERE the stylesheet then puts the menu is measured in the browser bench, not here.
+describe("openPickerMenu keeping its menu in the window", () => {
+	const sizes = {
+		scrollHeight: (el: HTMLElement) => 8 + 30 * el.children.length,
+		clientHeight: () => 100,
+		offsetHeight: () => 102,
+	};
+	beforeEach(() => {
+		for (const [name, size] of Object.entries(sizes)) {
+			Object.defineProperty(HTMLElement.prototype, name, {
+				configurable: true,
+				get(this: HTMLElement) {
+					return size(this);
+				},
+			});
+		}
+	});
+	afterEach(() => {
+		// own properties added above: the real getters live higher up the prototype chain
+		for (const name of Object.keys(sizes)) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
+	});
+
+	const fiveRows = () => Array.from({ length: 5 }, (_, i) => ({ render: (el: HTMLElement) => (el.textContent = `Row ${i}`), onSelect: vi.fn() }));
+	const openedFrom = (bottom: number, keepInWindow: boolean) => {
+		const { trigger } = windowWithTrigger();
+		trigger.getBoundingClientRect = rectAt(bottom, 10);
+		openPickerMenu(trigger, fiveRows(), keepInWindow ? { keepInWindow: true } : undefined);
+		return { trigger, menu: document.querySelector(".mtg-picker-menu") as HTMLElement };
+	};
+
+	it("tells the stylesheet where it would open and its FULL height, rows included, and sets no top of its own", () => {
+		const { menu } = openedFrom(386, true);
+		expect(menu.classList.contains("mtg-picker-menu-in-window")).toBe(true);
+		expect(menu.style.getPropertyValue("--mtg-menu-below")).toBe("390px");
+		// 5 rows and the padding (158) plus the borders (2): not the 102px the limited box measures, nor the 10px of an empty menu
+		expect(menu.style.getPropertyValue("--mtg-menu-height")).toBe("160px");
+		expect(menu.style.top).toBe("");
+		expect(menu.style.left).toBe("10px");
+	});
+
+	it("follows its trigger through the same variable", () => {
+		const { trigger, menu } = openedFrom(386, true);
+		trigger.getBoundingClientRect = rectAt(200, 40);
+		window.dispatchEvent(new Event("scroll"));
+		expect(menu.style.getPropertyValue("--mtg-menu-below")).toBe("204px");
+		expect(menu.style.top).toBe("");
+		expect(menu.style.left).toBe("40px");
+	});
+
+	it("leaves every other menu as it was: under its trigger, with an inline top", () => {
+		const { menu } = openedFrom(386, false);
+		expect(menu.classList.contains("mtg-picker-menu-in-window")).toBe(false);
+		expect(menu.style.top).toBe("390px");
+		expect(menu.style.getPropertyValue("--mtg-menu-below")).toBe("");
 	});
 });

@@ -1,5 +1,6 @@
 import { Notice, setIcon } from "obsidian";
 import type MTGCollectionPlugin from "../plugin";
+import { artworkUrl } from "../core/card-model";
 import { ListIcon } from "../core/data-model";
 import {
 	applySvgColor,
@@ -142,7 +143,7 @@ export function renderMergeTargetScreen(
 	cancelBtn.addEventListener("click", s.onCancel);
 }
 
-// "Choose cover image": a card of THIS entity, whose artwork replaces the automatic choice (the most expensive,
+// "Cover image": a card of THIS entity, whose artwork replaces the automatic choice (the most expensive,
 // see pickCoverImage/resolveCoverImage, core/price.ts) wherever this group is displayed (section grid,
 // CopyCardModal gallery… — everything goes through groupByList/groupByWantlist/resolveDeckCoverImage, so nothing
 // else to touch). Grid of 3 columns of artworks ONLY (artCropUrl — the Scryfall crop of the art alone, not the
@@ -175,7 +176,7 @@ export function renderCoverPickerScreen(
 		onCancel: () => void;
 	}
 ) {
-	contentEl.createEl("h2", { text: "Choose cover image" });
+	contentEl.createEl("h2", { text: "Cover image" });
 	if (s.cards.length === 0) {
 		contentEl.createEl("p", {
 			text: `This ${s.noun} has no cards yet.`,
@@ -220,7 +221,7 @@ export function renderCoverPickerScreen(
 		const tile = grid.createDiv({
 			cls: "mtg-cover-picker-tile" + (card.key === s.currentKey ? " is-selected" : ""),
 		});
-		const art = card.artCropUrl || card.imageUrl;
+		const art = artworkUrl(card) || card.imageUrl;
 		if (art) {
 			tile.createEl("img", {
 				cls: "mtg-cover-picker-tile-img",
@@ -266,7 +267,7 @@ export function newIconPickerState(): IconPickerState {
 	return { pendingIcon: undefined, tab: "mana", dedupedSets: null };
 }
 
-// To be called on click of "Choose icon" on the main screen: takes the choice from the entity's current
+// To be called on click of "Icon" on the main screen: takes the choice from the entity's current
 // icon and opens the tab that contains it (set → "Set Symbol", OTHER_ICON_SYMBOLS symbol → "Other symbol",
 // otherwise "Mana Symbol").
 export function openIconPicker(state: IconPickerState, icon: ListIcon | undefined) {
@@ -279,7 +280,7 @@ export function openIconPicker(state: IconPickerState, icon: ListIcon | undefine
 				: "mana";
 }
 
-// "Choose icon": a pictogram displayed in front of the entity's 3 lines of text (section grid AND CopyCardModal
+// "Icon": a pictogram displayed in front of the entity's 3 lines of text (section grid AND CopyCardModal
 // gallery — everything starts from group.icon, set once via setListIcon/setWantlistIcon/setDeckIcon). 3 tabs,
 // same visual language AND same mechanism as "My Collection"/"My Decks"/"My Wantlists" in CopyCardModal: the tab
 // buttons + the sliding bar (.mtg-copy-card-tab-indicator) are built ONLY ONCE below (never recreated by a tab
@@ -300,7 +301,7 @@ export function renderIconPickerScreen(
 ) {
 	const { state } = ctx;
 	const noun = ctx.noun.charAt(0).toUpperCase() + ctx.noun.slice(1);
-	contentEl.createEl("h2", { text: "Choose icon" });
+	contentEl.createEl("h2", { text: "Icon" });
 	contentEl.createEl("p", {
 		text: `Shown to the left of the ${ctx.noun}'s name, wherever it appears.`,
 		cls: "mtg-status",
@@ -354,7 +355,7 @@ export function renderIconPickerScreen(
 			state.pendingIcon = icon;
 		};
 		// The "None" tile (clear the pictogram) was removed from the 1st tab
-		// (explicitly requested) — the "Choose icon" button of the main window
+		// (explicitly requested) — the "Icon" button of the main window
 		// already carries its own small cross for that once an icon is chosen (see
 		// below, removeIconBtn), so an empty cell at the head of the grid was
 		// redundant.

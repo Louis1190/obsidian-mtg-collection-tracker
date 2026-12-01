@@ -21,8 +21,9 @@ import {
 	CardGroup,
 	RENDER_BATCH_SIZE,
 	sliceGroupsForRender,
-	groupAndSortCards,
+	groupAndSortWithTokensLast,
 	deckColorIdentity,
+	goesWithTokens,
 	estimateStackColumnHeight,
 	STACK_TRACK_MIN_WIDTH_PX,
 	STACK_TRACK_GAP_PX,
@@ -62,7 +63,7 @@ import {
 	renderManaCostIcons,
 	setupPanelScrollFade,
 } from "../ui/card-detail-fx";
-import { renderCardsCountTitle } from "./shared-render-helpers";
+import { renderBackButton, renderCardsCountTitle, renderDetailStats, renderPriceTrend, renderTokensCountTitle } from "./shared-render-helpers";
 import { createBulkActionsBar, replaceInBulkBar } from "./bulk-actions-bar";
 import { DeckSettingsModal } from "../modals/deck-settings-modal";
 import { DeckCardDetailModal } from "../modals/deck-card-detail-modal";
@@ -798,7 +799,7 @@ export function renderDeckGrid(this: MTGCollectionView) {
 	});
 	decks.forEach((deck) => {
 		const tile = grid.createDiv({ cls: "mtg-set-tile" });
-		// Manual choice (Deck.coverCardId, "Choose cover image" of
+		// Manual choice (Deck.coverCardId, "Cover image" of
 		// DeckSettingsModal harmonized on ListSettingsModal) otherwise automatic
 		// fallback (the deck's Commander, otherwise the 1st card — see
 		// resolveDeckCoverImage/pickDeckCoverImage, core/price.ts) rather than
@@ -810,7 +811,7 @@ export function renderDeckGrid(this: MTGCollectionView) {
 		}
 		const content = tile.createDiv({ cls: "mtg-set-tile-content" });
 
-		// Pictogram chosen manually (Deck.deckIcon, "Choose icon" of
+		// Pictogram chosen manually (Deck.deckIcon, "Icon" of
 		// DeckSettingsModal) — same recipe as renderListTile (see its own comment
 		// for the full reasoning, transposed as is: nested row rather than
 		// vertical centering of the whole tile, since a deck keeps its background
@@ -862,6 +863,15 @@ export function renderDeckGrid(this: MTGCollectionView) {
 			});
 		}
 
+		// The deck's value and how it moved, in the same place as a list tile's (every board, like the header).
+		const tileCurrency = this.plugin.settings.priceCurrency;
+		const tileCards = pricedDeckCards(deck);
+		const tileValue = textParent.createDiv({
+			cls: "mtg-set-tile-value",
+			text: formatMoney(tileCards.reduce((sum, c) => sum + cardValue(c, tileCurrency), 0), tileCurrency),
+		});
+		renderPriceTrend(this.plugin, tileValue, tileCards, tileCurrency);
+
 		const isSelected = this.selectedDeckIds.has(deck.id);
 		if (this.deckGallerySelectMode) {
 			tile.toggleClass("mtg-set-tile-selected", isSelected);
@@ -878,7 +888,6 @@ export function renderDeckGrid(this: MTGCollectionView) {
 				return;
 			}
 			this.openDeckId = deck.id;
-			this.lastFocusedFilterKey = null;
 			this.deckCardFilterTokens = [];
 			this.deckCardFilterDraft = "";
 			this.selectedDeckCardIds.clear();
@@ -1040,6 +1049,11 @@ export function renderDeckGalleryBulkActionsBar(this: MTGCollectionView, contain
 }
 
 
+/** A deck's rows, every board, as the price functions read them (the tile and the header show the same total and trend). */
+function pricedDeckCards(deck: Deck) {
+	return deck.cards.map((c) => ({ ...toDeckPricedCard(c), scryfallId: c.scryfallId }));
+}
+
 export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 	const deck = this.plugin.settings.decks.find((d) => d.id === deckId);
 	if (!deck) {
@@ -1058,7 +1072,7 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 	this.bodyEl.addClass("mtg-collection-body-detail");
 	const stickyHeader = this.bodyEl.createDiv({ cls: "mtg-detail-sticky-header" });
 
-	// See renderListDetail for the full reasoning — the "← Back to X" button
+	// See renderListDetail for the full reasoning — the back button
 	// and the title row now share a single container
 	// (.mtg-detail-header-banner). resolveDeckCoverImage, already used by
 	// renderDeckGrid for this deck's tile, reused here to get the same image.
@@ -1072,13 +1086,8 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 		headerBanner.addClass("has-cover");
 	}
 
-	const backBtn = headerBanner.createEl("button", {
-		text: "← Back to decks",
-		cls: "mtg-back-btn",
-	});
-	backBtn.addEventListener("click", () => {
+	renderBackButton(headerBanner, "Back to decks", () => {
 		this.openDeckId = null;
-		this.lastFocusedFilterKey = null;
 		this.deckCardFilterTokens = [];
 		this.deckCardFilterDraft = "";
 		this.selectedDeckCardIds.clear();
@@ -1103,10 +1112,16 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 	const deckFormatLabel = deck.format
 		? LEGALITY_SEARCH_FORMATS.find((f) => f.key === deck.format)?.label
 		: undefined;
-	titleInfo.createDiv({
-		cls: "mtg-detail-title-stats",
-		text: `${deckFormatLabel ? deckFormatLabel + " · " : ""}${deck.cards.length} unique · ${totalDeckQty} cards`,
-	});
+	const currency = this.plugin.settings.priceCurrency;
+	const pricedCards = pricedDeckCards(deck);
+	// Every board, like the two counts before it (and like Home's total for the decks).
+	const deckValue = pricedCards.reduce((s, c) => s + cardValue(c, currency), 0);
+	const { valueLine } = renderDetailStats(
+		titleInfo,
+		`${deckFormatLabel ? deckFormatLabel + " · " : ""}${deck.cards.length} unique · ${totalDeckQty} cards`,
+		formatMoney(deckValue, currency)
+	);
+	renderPriceTrend(this.plugin, valueLine, pricedCards, currency);
 
 	// "+ Add cards"/"Deck stats"/"Select cards"/"..." used to live on the
 	// title row, at the very top — moved here, to the right of the search bar,
@@ -1154,10 +1169,9 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 			// display here, consistent with the already established absence of any
 			// move concept for a deck card.
 			sourceKind: "deck",
-			// DeckCard still has no finish field (see "Data model notes" in CLAUDE.md
-			// — established asymmetry, out of scope of this harmonization): no
-			// Finish/Language/Condition selector exists anymore in this modal anyway
-			// (the last one, specific to the Wantlist flow, was removed in turn).
+			// This window has no Finish/Language/Condition selector (the last one,
+			// specific to the Wantlist flow, was removed): a deck card's finish is
+			// edited in its detail window.
 			titleText: `Add cards to "${deck.name}"`,
 			onClosed: () => this.render(),
 		});
@@ -1277,7 +1291,8 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 	if (this.lastDeckDataSignature === dataSignature && this.cachedDeckCardGroups) {
 		cardGroups = this.cachedDeckCardGroups;
 	} else {
-		cardGroups = groupAndSortCards(
+		cardGroups = groupAndSortWithTokensLast(
+			boardCards,
 			filteredCards,
 			this.deckGroupBy,
 			this.deckSortBy,
@@ -1365,11 +1380,30 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 	// deck stays modest in size (a few dozen to ~200 cards), batch pagination
 	// was not judged necessary for this 1st version.
 	if (phoneAwareViewMode(this.deckViewMode) === "stacks" && filteredCards.length > 0) {
-		this.renderDeckStacksView(list, deck, cardGroups);
+		this.renderDeckStacksView(list, deck, cardGroups.filter((g) => !g.isTokens));
+		const tokenGroups = cardGroups.filter((g) => g.isTokens);
+		if (tokenGroups.length > 0) {
+			// "Under the cards" for piles side by side: a second row of them, below the tokens' title.
+			renderTokensCountTitle(
+				scrollArea,
+				boardCards,
+				filteredCards,
+				this.deckCardFilterTokens.length > 0 || this.deckCardFilterDraft.length > 0
+			);
+			this.renderDeckStacksView(scrollArea.createDiv({ cls: list.className }), deck, tokenGroups);
+		}
 		return;
 	}
 
 	visibleGroups.forEach((cardGroup) => {
+		if (cardGroup.isTokens) {
+			renderTokensCountTitle(
+				list,
+				boardCards,
+				filteredCards,
+				this.deckCardFilterTokens.length > 0 || this.deckCardFilterDraft.length > 0
+			);
+		}
 		const groupRows: HTMLElement[] = [];
 		const isCollapsed = cardGroup.label
 			? this.deckCollapsedGroups.has(cardGroup.label)
@@ -1440,6 +1474,10 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 						svgEl.setAttribute("height", "34");
 					}
 				});
+			} else if (cardGroup.languageKey) {
+				// Grouping by language: its flag just before its name.
+				createLanguageIcon(centerEl.createSpan({ cls: "mtg-group-header-icon" }), cardGroup.languageKey);
+				centerEl.createSpan({ cls: "mtg-group-header-label", text: cardGroup.label });
 			} else if (cardGroup.setCodeKey) {
 				const iconEl = centerEl.createSpan({ cls: "mtg-group-header-icon" });
 				centerEl.createSpan({ cls: "mtg-group-header-label", text: cardGroup.label });
@@ -1536,7 +1574,8 @@ function resolveDraggedStackCard(
 
 export function renderDeckStacksView(this: MTGCollectionView, container: HTMLElement, deck: Deck, cardGroups: CardGroup<DeckCard>[]) {
 	const currency = this.plugin.settings.priceCurrency;
-	const canDragFunction = this.deckGroupBy === "function" && !this.deckSelectMode;
+	const canDragFunction =
+		this.deckGroupBy === "function" && !this.deckSelectMode && !cardGroups.some((g) => g.isTokens);
 	// Column currently hovered during a drag (updated only on CHANGE in the
 	// container-level dragover handler further down, never in per-column
 	// dragenter/dragleave — those two events bubble up from the children and
@@ -1567,7 +1606,7 @@ export function renderDeckStacksView(this: MTGCollectionView, container: HTMLEle
 		// EACH card via .mtg-thumb-commander-badge (renderThumbWithBadge,
 		// isDeckCommander), not via a group header that no longer makes sense for
 		// this concept.
-		titleRow.createSpan({ cls: "mtg-deck-stack-header-label", text: cardGroup.label || "Cards" });
+		titleRow.createSpan({ cls: "mtg-deck-stack-header-label", text: cardGroup.label || (cardGroup.isTokens ? "Tokens" : "Cards") });
 
 		// "Qty" (physical copies, DeckCard.count) and "Price" (sum of the column's
 		// values) — the same two pieces of information as the group header of the
@@ -1711,12 +1750,36 @@ export function renderDeckStacksView(this: MTGCollectionView, container: HTMLEle
 }
 
 export function updateDeckStacksLayout(this: MTGCollectionView) {
-	const container = this.containerEl.querySelector<HTMLElement>(".mtg-collection-list-stacks");
-	if (!container) return;
+	const containers = Array.from(this.containerEl.querySelectorAll<HTMLElement>(".mtg-collection-list-stacks"));
+	// The tokens have a row of piles of their own under the cards': a pile there is as wide as one above.
+	let trackWidthPx: number | undefined;
+	for (const container of containers) trackWidthPx = layoutStackTracks(container, trackWidthPx) ?? trackWidthPx;
+	if (trackWidthPx === undefined) return;
+
+	// Re-samples the Card view's responsive radius AFTER having distributed
+	// these piles into their final tracks — necessary here, not only in
+	// render() (see its own comment), because setupCardTileRadiusObserver
+	// (shared-render-helpers.ts) and setupDeckStacksLayoutObserver below are
+	// two INDEPENDENT ResizeObservers on the same this.mainEl: nothing
+	// guarantees the order in which two independent observers deliver their
+	// respective callbacks for a same resize, so a lone call on the render()
+	// side would suffice for THIS particular case but not for a panel resize
+	// alone. updateCardTileRadius samples the FIRST
+	// .mtg-card-tile-thumb-shadow-wrap found in the document — including a
+	// card of this Stacks view (renderThumbWithBadge is called there in "tile"
+	// variant, the same as the Card view) — so without this re-call HERE, a
+	// resize could re-measure a pile just before it is put back into its
+	// track, not just after.
+	this.updateCardTileRadius();
+}
+
+// Distributes the piles of one row into its tracks and returns the width of a track, or undefined if the row has no
+// pile. `imposedWidthPx` is that of the row above, which this one must not exceed.
+function layoutStackTracks(container: HTMLElement, imposedWidthPx: number | undefined): number | undefined {
 	const columns = Array.from(container.querySelectorAll<HTMLElement>(".mtg-deck-stack-column")).sort(
 		(a, b) => Number(a.dataset.stackOrder) - Number(b.dataset.stackOrder)
 	);
-	if (columns.length === 0) return;
+	if (columns.length === 0) return undefined;
 
 	// clientWidth excludes the border but not the padding, hence the explicit
 	// subtraction below — .mtg-collection-list has no horizontal padding
@@ -1734,8 +1797,11 @@ export function updateDeckStacksLayout(this: MTGCollectionView) {
 	// available width.
 	const trackCount = Math.max(1, Math.min(columns.length, maxTracksFromWidth));
 
-	if (trackCount < maxTracksFromWidth) {
-		const maxTrackWidthPx = Math.max(STACK_TRACK_MIN_WIDTH_PX, (availableWidth - 3 * STACK_TRACK_GAP_PX) / 4);
+	let maxTrackWidthPx: number | undefined = imposedWidthPx;
+	if (maxTrackWidthPx === undefined && trackCount < maxTracksFromWidth) {
+		maxTrackWidthPx = Math.max(STACK_TRACK_MIN_WIDTH_PX, (availableWidth - 3 * STACK_TRACK_GAP_PX) / 4);
+	}
+	if (maxTrackWidthPx !== undefined) {
 		container.setCssProps({ "--mtg-stack-track-max-width": `${maxTrackWidthPx}px` });
 	} else {
 		// Explicit "none" (not just "don't set the property"): the CSS fallback of
@@ -1770,21 +1836,8 @@ export function updateDeckStacksLayout(this: MTGCollectionView) {
 		trackHeights[shortestIndex] += estimatedHeight;
 	});
 
-	// Re-samples the Card view's responsive radius AFTER having distributed
-	// these piles into their final tracks — necessary here, not only in
-	// render() (see its own comment), because setupCardTileRadiusObserver
-	// (shared-render-helpers.ts) and setupDeckStacksLayoutObserver below are
-	// two INDEPENDENT ResizeObservers on the same this.mainEl: nothing
-	// guarantees the order in which two independent observers deliver their
-	// respective callbacks for a same resize, so a lone call on the render()
-	// side would suffice for THIS particular case but not for a panel resize
-	// alone. updateCardTileRadius samples the FIRST
-	// .mtg-card-tile-thumb-shadow-wrap found in the document — including a
-	// card of this Stacks view (renderThumbWithBadge is called there in "tile"
-	// variant, the same as the Card view) — so without this re-call HERE, a
-	// resize could re-measure a pile just before it is put back into its
-	// track, not just after.
-	this.updateCardTileRadius();
+	const sharedWidthPx = (availableWidth - (trackCount - 1) * STACK_TRACK_GAP_PX) / trackCount;
+	return Math.min(sharedWidthPx, maxTrackWidthPx ?? sharedWidthPx);
 }
 
 // Separate from setupCardTileRadiusObserver
@@ -1860,7 +1913,9 @@ export function deckCardRowSignature(this: MTGCollectionView, deck: Deck, card: 
 // the table's columns.
 
 export function renderDeckLegalityBadge(this: MTGCollectionView, container: HTMLElement, deck: Deck, card: DeckCard) {
-	if (!deck.format) return;
+	// No format judges a token or the like (goesWithTokens). Scryfall calls them all "not_legal", which read as a
+	// fault of the deck.
+	if (!deck.format || goesWithTokens(card)) return;
 	const formatLabel = LEGALITY_SEARCH_FORMATS.find((f) => f.key === deck.format)?.label ?? deck.format;
 	const status = this.plugin.getCachedLegalities(card.scryfallId)?.[deck.format];
 	const badge = deckLegalityBadge(status, formatLabel);
@@ -2040,7 +2095,8 @@ export function buildDeckCardRow(this: MTGCollectionView, deck: Deck, card: Deck
 	// column just below.
 	if (phoneAwareViewMode(this.deckViewMode) === "table") {
 		const legalityCell = row.createDiv({ cls: "mtg-card-row-legality" });
-		if (!deck.format) {
+		// "—" for a token too, like in renderDeckLegalityBadge.
+		if (!deck.format || goesWithTokens(card)) {
 			legalityCell.setText("—");
 		} else {
 			const status = this.plugin.getCachedLegalities(card.scryfallId)?.[deck.format];

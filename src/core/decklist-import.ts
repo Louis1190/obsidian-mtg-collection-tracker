@@ -88,9 +88,10 @@ function parseDecklistCardLine(line: string): ParsedCardLine | null {
 		if (BRACKET_ROLE[key]) bracketRole = BRACKET_ROLE[key];
 	}
 
-	// Archidekt foil/etched marker ("*F*", "*E*"…) — DeckCard has no finish
-	// field (see "Data model notes" in CLAUDE.md), simply ignored rather than
-	// interpreted.
+	// Archidekt foil/etched marker ("*F*", "*E*"…): dropped, NOT interpreted, so
+	// a card imported from a decklist never comes out foil or etched. (The first
+	// reason, "a deck card has no finish field", no longer holds since
+	// 2026-08-25: reading the marker would be a change of behavior, not made.)
 	rest = rest.replace(/\s*\*[A-Za-z]+\*\s*$/, "").trim();
 
 	// Leading quantity ("1x", "4 "…) — 1 by default if absent (a line with no

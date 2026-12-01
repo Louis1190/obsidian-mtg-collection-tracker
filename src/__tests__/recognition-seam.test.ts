@@ -1,6 +1,7 @@
-// The card recognition (beta) is private and the public build leaves src/recognition/ out (docs/history/public-stubs-plan.md). That only works while the rest of `src/` reaches it
-// through ONE door, src/card-recognition-entry.ts, whose public stand-in (src/card-recognition-entry.stub.ts) offers the same names. These tests fail the day someone imports the
-// folder directly (the public copy would then not compile) or adds a name to one side only. Imports are read from the syntax tree, so a comment that merely quotes one is no problem.
+// The rest of `src/` reaches the card recognition (beta) through ONE door, src/card-recognition-entry.ts, whose stand-in (src/card-recognition-entry.stub.ts) offers the same
+// names, so that the feature can be left out of a build again. (It has been public since 1.0.654; while it was private, the public build left src/recognition/ out:
+// docs/history/public-stubs-plan.md.) These tests fail the day someone imports the folder directly (a build with the stand-in would then not compile) or adds a name to one side
+// only. Imports are read from the syntax tree, so a comment that merely quotes one is no problem.
 
 import * as fs from "node:fs";
 import { createRequire } from "node:module";

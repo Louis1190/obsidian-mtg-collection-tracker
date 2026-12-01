@@ -57,14 +57,17 @@ export function importCsvFile(
 		accept: string;
 		progressTitle?: string;
 		skippedLabel: string;
-		run: (text: string, onStatus: (msg: string) => void) => Promise<{ added: number; updated: number; skipped: number }>;
+		run: (
+			text: string,
+			onStatus: (msg: string) => void
+		) => Promise<{ added: number; updated: number; skipped: number; lists?: number }>;
 	}
 ) {
 	importFromFile(view, {
 		accept: spec.accept,
 		progressTitle: spec.progressTitle,
 		run: spec.run,
-		summarize: (r) => formatImportSummary(r.added, r.updated, r.skipped, spec.skippedLabel),
+		summarize: (r) => formatImportSummary(r.added, r.updated, r.skipped, spec.skippedLabel, r.lists),
 	});
 }
 

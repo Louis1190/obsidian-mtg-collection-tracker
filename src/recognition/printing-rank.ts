@@ -55,19 +55,35 @@ export function matchPrinting(printing: PrintingLike, printed: PrintedInfo | nul
 }
 
 /**
+ * Where a printing stands for the person's search: 0 for a set the search asks for (the "Add cards" window's `set:` chips, which a list linked to a set puts there), 1 for any other. It only ever
+ * settles what nothing read on the card (or in the picture) settles.
+ */
+export function preferenceRank(set: string, preferred: ReadonlySet<string>): number {
+	return preferred.has(set.toLowerCase()) ? 0 : 1;
+}
+
+/** No set asked for. */
+export const NO_PREFERENCE: ReadonlySet<string> = new Set();
+
+/**
  * The printings in the order to show them. An EXACT match (number and set) comes first whichever name it belongs to: two independent readings agree on it.
  * Several exact matches go the plainest first (see `looseness`). Every other printing keeps the order of the names the title reading proposed (`proposalIndex`: 0 for the best name; an unrelated printing is a large number), then
- * the weaker agreements (number only, a slip away, set only), then the order Scryfall gave (newest first).
+ * the weaker agreements (number only, a slip away, set only), then the sets the search asks for (`preferred`), then the order Scryfall gave (newest first). So what is read on the card always
+ * comes before the preference, which never lifts one proposed name over another. `preferenceChose`: the first printing is there because of it, another that nothing else tells apart from it
+ * being of a set the search does not ask for.
  */
 export function rankPrintings<T extends PrintingLike>(
 	printings: readonly T[],
 	proposalIndex: (printing: T) => number,
 	printed: PrintedInfo | null,
-): { ordered: T[]; best: PrintingMatch } {
+	preferred: ReadonlySet<string> = NO_PREFERENCE,
+): { ordered: T[]; best: PrintingMatch; preferenceChose: boolean } {
 	const keyed = printings.map((printing, i) => {
 		const match = matchPrinting(printing, printed);
-		return { printing, match, i, p: match === "exact" ? -1 : proposalIndex(printing), loose: looseness(printing, printed, match) };
+		return { printing, match, i, p: match === "exact" ? -1 : proposalIndex(printing), loose: looseness(printing, printed, match), pref: preferenceRank(printing.set, preferred) };
 	});
-	keyed.sort((a, b) => a.p - b.p || MATCH_ORDER[a.match] - MATCH_ORDER[b.match] || a.loose - b.loose || a.i - b.i);
-	return { ordered: keyed.map((k) => k.printing), best: keyed.length ? keyed[0].match : "none" };
+	keyed.sort((a, b) => a.p - b.p || MATCH_ORDER[a.match] - MATCH_ORDER[b.match] || a.loose - b.loose || a.pref - b.pref || a.i - b.i);
+	const first = keyed[0];
+	const preferenceChose = !!first && first.pref === 0 && keyed.some((k) => k.pref === 1 && k.p === first.p && k.match === first.match && k.loose === first.loose);
+	return { ordered: keyed.map((k) => k.printing), best: first ? first.match : "none", preferenceChose };
 }

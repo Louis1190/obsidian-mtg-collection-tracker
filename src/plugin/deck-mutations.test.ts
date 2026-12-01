@@ -214,6 +214,38 @@ describe("adding cards to a deck", () => {
 		p.addWantlistCardToDeck(wantCard({ scryfallId: "s1" }) as never, "d1");
 		expect(card(p, "s1")).toMatchObject({ count: 2, owned: true });
 	});
+
+	// A row that holds several copies goes into the deck with all of them (found 2026-11-24: copying a list of 128
+	// cards / 90 rows to a deck gave 90 cards, every row added as 1; "Move" then deleted the other copies for good).
+	it("addCollectionCardToDeck takes every copy of the row, not one", () => {
+		const p = plugin();
+		p.addCollectionCardToDeck(colCard({ scryfallId: "s1", count: 4 }) as never, "d1");
+		expect(card(p, "s1")).toMatchObject({ count: 4, owned: true });
+	});
+
+	it("addCollectionCardToDeck adds the row's whole quantity to a card the deck already has", () => {
+		const p = plugin([deck("d1", [dc("s1", { owned: false, count: 2 })])]);
+		p.addCollectionCardToDeck(colCard({ scryfallId: "s1", count: 3 }) as never, "d1");
+		expect(card(p, "s1")).toMatchObject({ count: 5, owned: true });
+	});
+
+	it("addWantlistCardToDeck takes every wanted copy, new row or existing one", () => {
+		const p = plugin([deck("d1", [dc("s2", { count: 1 })])]);
+		p.addWantlistCardToDeck(wantCard({ scryfallId: "s1", count: 3 }) as never, "d1");
+		p.addWantlistCardToDeck(wantCard({ scryfallId: "s2", count: 2 }) as never, "d1");
+		expect(card(p, "s1")).toMatchObject({ count: 3, owned: false });
+		expect(card(p, "s2")).toMatchObject({ count: 3 });
+	});
+
+	it("copying a whole list card by card keeps both its rows and its total (90 rows, 128 cards)", () => {
+		const p = plugin();
+		// 90 rows: 38 of them hold 2 copies, 52 hold 1 → 128 copies.
+		const rows = Array.from({ length: 90 }, (_, i) => colCard({ id: `c${i}`, scryfallId: `s${i}`, count: i < 38 ? 2 : 1 }));
+		expect(totalCount(rows)).toBe(128);
+		rows.forEach((r) => p.addCollectionCardToDeck(r as never, "d1"));
+		expect(cardsOf(p)).toHaveLength(90);
+		expect(totalCount(cardsOf(p))).toBe(128);
+	});
 });
 
 describe("quantity and removal", () => {

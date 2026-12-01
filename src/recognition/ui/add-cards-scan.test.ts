@@ -114,6 +114,7 @@ function setup(enabled: boolean) {
 		resultsBlock,
 		renderAddControl,
 		updateAddAllButtonState: vi.fn(),
+		preferredSets: vi.fn((): string[] => []),
 	} as unknown as AddCardsScanHost;
 	const scan = new AddCardsScan(host);
 	return { scan, host, topSection, resultsBlock, searchBarRow, renderAddControl };
@@ -393,6 +394,18 @@ describe("what the queue is given", () => {
 		expect(h.fingerprintDeps.mock.calls[0][1]()).toBe(h.engine); // the title reader's engine is handed to the fingerprint, for the corner of a photo it is not sure of
 		expect(deps.onRetry).toBe(onRetry);
 		for (const lookup of ["lookupPrintings", "lookupExact", "lookupCards", "lookupSetCards"]) expect(typeof deps[lookup]).toBe("function");
+	});
+
+	it("gives each reading the sets the window's search asks for when that reading starts", () => {
+		const { scan, host, searchBarRow } = setup(true);
+		const asks = vi.mocked(host.preferredSets);
+		scan.mountCameraButton(searchBarRow);
+		choose(searchBarRow.firstElementChild as HTMLInputElement, file());
+		asks.mockReturnValue(["dsk"]);
+		h.queues[0].deps.start(document.createElement("div"), file(), vi.fn());
+		asks.mockReturnValue([]); // the chip was removed before the next photo is read
+		h.queues[0].deps.start(document.createElement("div"), file(), vi.fn());
+		expect(h.startCardScan.mock.calls.map((call) => [...call[2].preferredSets])).toEqual([["dsk"], []]);
 	});
 
 	it("draws a result block whose add control is the window's own, compact and left out of \"Add all\"", () => {

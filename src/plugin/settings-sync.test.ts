@@ -330,6 +330,57 @@ describe("two devices", () => {
 	});
 });
 
+describe("a list's linked set between two devices", () => {
+	const dsk = { code: "dsk", name: "Duskmourn: House of Horror" };
+
+	it("travels with the list, and removing it travels too without coming back", async () => {
+		const mac = await seededDevice([card("a")], 1000);
+		mac.settings.lists = [{ id: "l1", name: "Duskmourn", dateCreated: 1 }];
+		await mac.persistSettings();
+		const ipad = await cloneDevice(mac);
+
+		setNow(2000);
+		mac.settings.lists[0].linkedSet = { ...dsk };
+		await mac.persistSettings();
+		expect(deliver(mac.fs, ipad.fs)).toBe(true);
+		await ipad.onExternalSettingsChange();
+		const held = ipad.settings.lists.find((l: Obj) => l.id === "l1");
+		expect(held.linkedSet).toEqual(dsk);
+
+		// Counting the variants, then the base again: the choice goes both ways (what setListIncludeVariants does).
+		setNow(2200);
+		mac.settings.lists[0].linkedSet = { ...dsk, includeVariants: true };
+		await mac.persistSettings();
+		expect(deliver(mac.fs, ipad.fs)).toBe(true);
+		await ipad.onExternalSettingsChange();
+		expect(held.linkedSet).toEqual({ ...dsk, includeVariants: true });
+		setNow(2400);
+		mac.settings.lists[0].linkedSet = { ...dsk };
+		await mac.persistSettings();
+		expect(deliver(mac.fs, ipad.fs)).toBe(true);
+		await ipad.onExternalSettingsChange();
+		expect(held.linkedSet).toEqual(dsk);
+
+		setNow(3000);
+		delete mac.settings.lists[0].linkedSet; // what setListLinkedSet(id, undefined) does
+		await mac.persistSettings();
+		expect(deliver(mac.fs, ipad.fs)).toBe(true);
+		const delivered = ipad.fs.data()!.mtime;
+		await ipad.onExternalSettingsChange();
+		expect("linkedSet" in held).toBe(false); // same object, field gone
+		expect(ipad.fs.data()!.mtime).toBe(delivered); // adopted, nothing sent back
+
+		// The iPad's next save of its own must not bring the link back to the Mac.
+		setNow(4000);
+		ipad.settings.collection[0].count = 2;
+		ipad.settings.collection[0].dateModified = 4000;
+		await ipad.persistSettings();
+		expect(deliver(ipad.fs, mac.fs)).toBe(true);
+		await mac.onExternalSettingsChange();
+		expect("linkedSet" in mac.settings.lists.find((l: Obj) => l.id === "l1")).toBe(false);
+	});
+});
+
 describe("two Inboxes after a merge (the collection Inbox has a random id)", () => {
 	const inboxIds = (dev: Obj) => dev.settings.lists.filter((l: Obj) => l.isInbox).map((l: Obj) => l.id);
 	const listOf = (dev: Obj) => Object.fromEntries(dev.settings.collection.map((c: Obj) => [c.id, c.listId]));

@@ -1,3 +1,4 @@
+import type { LinkedSet } from "../core/data-model";
 import { setIcon } from "obsidian";
 import type MTGCollectionPlugin from "../plugin";
 import { Finish, getLanguage } from "../core/card-model";
@@ -6,6 +7,7 @@ import { createLanguageIcon } from "../ui/option-icons";
 import { ScryfallCard, getImageUrl, applySvgColor, getRarityColor } from "../api/scryfall";
 import { ListGroup, WantlistGroup, formatScryfallPrice } from "../core/price";
 import { setSvgMarkup } from "../ui/svg-markup";
+import { dismissKeyboardOnDrag } from "../ui/keyboard-dismiss";
 
 /* -------------------------------------------------------------------------- */
 /*  Search modal                                                              */
@@ -92,6 +94,9 @@ export interface AddCardsModalOptions {
 	// isn't fixed there, it varies tile by tile).
 	destinationName?: string;
 	titleText?: string;
+	// The set of the list the cards go to (CollectionList.linkedSet): the window opens on that set's cards, with the
+	// "set:" chip in the search bar. A chip like any other: removing it searches every set again.
+	linkedSet?: LinkedSet;
 	// Called when the window has closed, AFTER its own clean-up (scan cancelled, the title reader and the fingerprint base released).
 	// The callers used to REPLACE `modal.onClose` on the instance to re-render the view, which silently skipped that clean-up
 	// (found on the real phone, P4 of the fingerprint plan: the 30 MB base was never let go).
@@ -186,6 +191,8 @@ export function setupResultsCarousel(container: HTMLElement): HTMLElement {
 
 	leftArrow.addEventListener("click", () => scrollByPage(-1));
 	rightArrow.addEventListener("click", () => scrollByPage(1));
+
+	dismissKeyboardOnDrag(resultsEl);
 
 	let wheelCooldown = false;
 	resultsEl.addEventListener(

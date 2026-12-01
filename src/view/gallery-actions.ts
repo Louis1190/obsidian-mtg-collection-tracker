@@ -17,8 +17,8 @@ export function placeGalleryActionButtons(view: MTGCollectionView) {
 	}
 }
 
-// Re-places the buttons when the window crosses the phone width without anything being drawn (a desktop window dragged narrower). Obsidian toggles
-// `is-phone` on <body>; the observer only looks at that element's class attribute, and the function is a no-op once the buttons are where they belong.
+// Re-places the buttons when `is-phone` flips without anything being drawn (a tablet in a narrow split, or the desktop's mobile emulation resized; a normal
+// computer window never gets the class). The observer only looks at <body>'s class attribute, and the function is a no-op once the buttons are where they belong.
 export function watchGalleryActionsPlacement(view: MTGCollectionView) {
 	const observer = new MutationObserver(() => placeGalleryActionButtons(view));
 	observer.observe(activeDocument.body, { attributes: true, attributeFilter: ["class"] });

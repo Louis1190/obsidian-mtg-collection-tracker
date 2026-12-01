@@ -1,4 +1,6 @@
 import { parseShard, type PriceHistoryShard } from "../core/price-history";
+import { parseExternalJson } from "../core/safe-json";
+import { parseSetSizes, type SetSizes } from "../core/set-progress";
 import { parseCardbaseMovers, type CardbaseMoverPeriod, type CardbaseMoversBody, type CardbaseMoversResult, type CardbaseVendor } from "./cardbase";
 import { gunzipBytes } from "./github";
 import { requestUrlOrNull } from "./safe-request";
@@ -150,6 +152,32 @@ export async function fetchOwnMovers(baseUrl: string, period: CardbaseMoverPerio
 			asOf: typeof asOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : undefined,
 			source: "price-history",
 		};
+	} catch {
+		return undefined;
+	}
+}
+
+/* -------------------------------------------------------------------------- */
+/*  The size of every set (the progress of a list linked to a set)            */
+/* -------------------------------------------------------------------------- */
+
+export const SET_SIZES_FILE = "sets.json";
+
+// About 20 KB today. Like the other limits, it only exists because the address can come from a downloaded file (see parseSiteManifest).
+const SET_SIZES_MAX_BYTES = 512 * 1024;
+
+/**
+ * sets.json, next to the price files (tools/price-history/set-sizes.mjs writes it): both what it holds, checked, and the JSON itself, which the
+ * caller keeps on the device. undefined = failure of any kind (offline, another status, too big, not our file). Never throws.
+ */
+export async function fetchSetSizes(baseUrl: string): Promise<{ sizes: SetSizes; file: unknown } | undefined> {
+	const res = await requestUrlOrNull({ url: `${baseUrl.replace(/\/+$/, "")}/${SET_SIZES_FILE}`, headers: HEADERS });
+	if (!res || res.status !== 200) return undefined;
+	try {
+		if (res.arrayBuffer.byteLength > SET_SIZES_MAX_BYTES) return undefined;
+		const file = parseExternalJson(new TextDecoder().decode(new Uint8Array(res.arrayBuffer)));
+		const sizes = parseSetSizes(file);
+		return sizes ? { sizes, file } : undefined;
 	} catch {
 		return undefined;
 	}

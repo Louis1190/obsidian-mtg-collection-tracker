@@ -12,6 +12,7 @@ import {
 import {
 	CollectionList,
 	genId,
+	LinkedSet,
 	ListIcon,
 } from "../core/data-model";
 import { AddCardOptions } from "../modals/shared-search-ui";
@@ -402,8 +403,9 @@ export function bulkSetCollectionCardCount(this: MTGCollectionPlugin, ids: strin
 /* ------------------------------- Lists -------------------------------- */
 
 
-export function createList(this: MTGCollectionPlugin, name: string): CollectionList {
+export function createList(this: MTGCollectionPlugin, name: string, linkedSet?: LinkedSet): CollectionList {
 	const list: CollectionList = { id: genId(), name, dateCreated: Date.now() };
+	if (linkedSet) applyLinkedSet(list, linkedSet);
 	this.settings.lists.push(list);
 	void this.saveSettings();
 	return list;
@@ -461,6 +463,51 @@ export function setListIcon(this: MTGCollectionPlugin, listId: string, icon: Lis
 	void this.saveSettings();
 }
 
+// What linking a list to a set does to it: it keeps the set (code, name and whether its variants count, whatever else
+// the object passed in carries) and takes the set's symbol as its pictogram when it has none. A pictogram already there
+// is a choice.
+function applyLinkedSet(list: CollectionList, linkedSet: LinkedSet) {
+	list.linkedSet = { code: linkedSet.code, name: linkedSet.name };
+	if (linkedSet.includeVariants) list.linkedSet.includeVariants = true;
+	if (!list.listIcon) list.listIcon = { kind: "set", value: linkedSet.code };
+}
+
+// Links a list to a set, or removes the link (linkedSet undefined; the pictogram stays). Never on Inbox, which is
+// not a list about a set. `delete` rather than `= undefined`: the sync carries the absence of the field.
+export function setListLinkedSet(this: MTGCollectionPlugin, listId: string, linkedSet: LinkedSet | undefined) {
+	const list = this.settings.lists.find((l) => l.id === listId);
+	if (!list || list.isInbox) return;
+	if (linkedSet) applyLinkedSet(list, linkedSet);
+	else delete list.linkedSet;
+	void this.saveSettings();
+}
+
+// Whether a linked list counts every card of its set or the base set alone. `delete` for the base, so that the sync carries the choice back.
+export function setListIncludeVariants(this: MTGCollectionPlugin, listId: string, includeVariants: boolean) {
+	const list = this.settings.lists.find((l) => l.id === listId);
+	if (!list?.linkedSet || !!list.linkedSet.includeVariants === includeVariants) return;
+	// A new object: the one held by an open window must not change under it.
+	const linkedSet = { ...list.linkedSet };
+	if (includeVariants) linkedSet.includeVariants = true;
+	else delete linkedSet.includeVariants;
+	list.linkedSet = linkedSet;
+	void this.saveSettings();
+}
+
+// Links several lists at once (the review of the suggested links), with a single save. A list that has been linked
+// or deleted since the suggestions were made is left alone. Returns how many were linked.
+export function linkListsToSets(this: MTGCollectionPlugin, links: { listId: string; linkedSet: LinkedSet }[]): number {
+	let linked = 0;
+	for (const link of links) {
+		const list = this.settings.lists.find((l) => l.id === link.listId);
+		if (!list || list.isInbox || list.linkedSet) continue;
+		applyLinkedSet(list, link.linkedSet);
+		linked++;
+	}
+	if (linked > 0) void this.saveSettings();
+	return linked;
+}
+
 // Grouped version of deleteList above — selection mode of the "My
 // Collection" grid (MTGCollectionView.listGallerySelectMode), a single
 // settings write for all the ids rather than one call per list. Inbox is
@@ -496,6 +543,12 @@ export function mergeLists(this: MTGCollectionPlugin, listIds: string[], name: s
 	// against deleting Inbox if it were ever reached through another path.
 	const inboxId = this.settings.lists.find((l) => l.isInbox)?.id;
 	const idSet = new Set(listIds.filter((id) => id !== inboxId));
+	// Lists that are all about the same set merge into a list about it too. It counts the variants only if all of them did.
+	const sources = this.settings.lists.filter((l) => idSet.has(l.id));
+	const commonSet = sources[0]?.linkedSet;
+	if (commonSet && sources.every((l) => l.linkedSet?.code === commonSet.code)) {
+		applyLinkedSet(newList, { ...commonSet, includeVariants: sources.every((l) => l.linkedSet?.includeVariants) });
+	}
 	this.settings.collection.forEach((c) => {
 		if (idSet.has(c.listId)) c.listId = newList.id;
 	});

@@ -24,7 +24,13 @@ export function closeOpenPickerMenu(): void {
 export function openPickerMenu(
 	anchor: HTMLElement,
 	items: { render: (el: HTMLElement) => void; onSelect: () => void }[],
-	options?: { matchAnchorWidth?: boolean; menuClass?: string }
+	options?: {
+		matchAnchorWidth?: boolean;
+		menuClass?: string;
+		// For a long menu whose every row must be reachable: when it does not fit under its trigger it moves up instead of running
+		// past the bottom of the window, and it scrolls only in a window smaller than itself (.mtg-picker-menu-in-window, styles.css).
+		keepInWindow?: boolean;
+	}
 ) {
 	const reopeningSameAnchor = openPickerAnchorEl === anchor;
 	if (openPickerCleanup) openPickerCleanup();
@@ -41,6 +47,7 @@ export function openPickerMenu(
 
 	const menu = doc.body.createDiv({ cls: "mtg-picker-menu" });
 	if (options?.menuClass) menu.addClass(options.menuClass);
+	if (options?.keepInWindow) menu.addClass("mtg-picker-menu-in-window");
 	if (options?.matchAnchorWidth) menu.addClass("is-match-anchor-width");
 
 	// .mtg-picker-menu is position:fixed (to escape the overflow:hidden of any
@@ -61,11 +68,20 @@ export function openPickerMenu(
 	// any change needed here.
 	const reposition = () => {
 		const r = anchor.getBoundingClientRect();
-		menu.style.top = `${r.bottom + 4}px`;
+		if (options?.keepInWindow) {
+			// The stylesheet picks the position from these two, because only CSS reads the safe areas of a phone's screen. The height is
+			// the FULL one (scrollHeight plus the borders), whatever limits the menu for now, so recomputing it while the menu itself is
+			// being scrolled moves nothing. No inline `top` here: it would beat the stylesheet.
+			menu.setCssProps({
+				"--mtg-menu-below": `${r.bottom + 4}px`,
+				"--mtg-menu-height": `${menu.scrollHeight + menu.offsetHeight - menu.clientHeight}px`,
+			});
+		} else {
+			menu.style.top = `${r.bottom + 4}px`;
+		}
 		menu.style.left = `${r.left}px`;
 		if (options?.matchAnchorWidth) menu.style.width = `${r.width}px`;
 	};
-	reposition();
 
 	const watcher = new win.MutationObserver(() => {
 		if (!anchor.isConnected) cleanup();
@@ -92,6 +108,8 @@ export function openPickerMenu(
 			cleanup();
 		});
 	});
+	// Only now: the height of a menu is known once its rows are in it.
+	reposition();
 
 	const closeOnOutsideClick = (evt: MouseEvent) => {
 		if (!menu.contains(evt.target as Node)) cleanup();

@@ -52,6 +52,12 @@ export const RATE_LIMIT_BASE_S = 60;
 export const RATE_LIMIT_MAX_ATTEMPTS = 5;
 const NETWORK_BACKOFF_BASE_MS = 3 * 1000;
 const NETWORK_BACKOFF_MAX_MS = 15 * 1000;
+// A 401 is not always the token's fault. Seen 2026-11-24: "Test connection" accepted a token that no expiry or revocation
+// explained, two seconds after the engine had read the folder fine and then been refused, and because a refusal stopped the
+// sync for good it stayed down until the person pressed "Sync now". So the first refusals are retried, spaced out (10 s, 30 s,
+// 60 s); only AUTH_MAX_ATTEMPTS in a row (any success or any other kind of failure starts the count again) stop it.
+export const AUTH_RETRY_MS = [10 * 1000, 30 * 1000, 60 * 1000];
+export const AUTH_MAX_ATTEMPTS = AUTH_RETRY_MS.length + 1;
 const TOKEN_SECRET_ID = "mtg-collection-github-token";
 const TOKEN_LOCAL_KEY = "mtg-collection-tracker:github-token";
 
@@ -90,11 +96,13 @@ export interface GithubSyncState {
 	rateLimited: boolean;
 	/** Rate-limit refusals in a row (reset by any successful cycle); at RATE_LIMIT_MAX_ATTEMPTS the sync stops trying. */
 	rateLimitHits: number;
+	/** 401 answers in a row (reset by a success or by any other kind of failure); at AUTH_MAX_ATTEMPTS the sync stops trying. */
+	authRefusals: number;
 	/** Last successful exchange (to say since when it hasn't been working). */
 	lastOkAt: number;
 	/** Maximum duration of a request (ms); the API's default one. Tests shorten it. */
 	requestTimeoutMs?: number;
-	/** Token / repository / permissions: no point retrying before the user changes something. */
+	/** Stopped until the person acts ("Sync now", a successful "Test connection", new settings): token, repository, permissions. */
 	fatal: boolean;
 	status: { state: "off" | "idle" | "syncing" | "error"; message: string; at: number };
 	/** Called on every state change (the Home screen shows the state without opening the settings). */
@@ -121,6 +129,7 @@ export function createGithubState(): GithubSyncState {
 		retryAt: 0,
 		rateLimited: false,
 		rateLimitHits: 0,
+		authRefusals: 0,
 		lastOkAt: 0,
 		fatal: false,
 		status: { state: "off", message: "", at: 0 },
@@ -240,6 +249,14 @@ function fail(plugin: MTGCollectionPlugin, failure: GithubFailure) {
 	let f = failure;
 	st.failures++;
 	st.rateLimited = !!f.rateLimited;
+	if (f.status === 401) {
+		st.authRefusals++;
+		if (f.fatal && st.authRefusals < AUTH_MAX_ATTEMPTS) {
+			f = { ...f, fatal: false, message: "GitHub refused the token just now; trying again shortly." };
+		}
+	} else {
+		st.authRefusals = 0;
+	}
 	if (f.rateLimited) {
 		st.rateLimitHits++;
 		// What GitHub announced, else 1, 2, 4, 8 min — never less than the minute GitHub asks for.
@@ -262,9 +279,11 @@ function fail(plugin: MTGCollectionPlugin, failure: GithubFailure) {
 	} else if (!f.rateLimited) {
 		const n = st.failures - 1;
 		const wait =
-			f.status === 0
-				? Math.min(NETWORK_BACKOFF_MAX_MS, NETWORK_BACKOFF_BASE_MS * 2 ** n)
-				: Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** n);
+			f.status === 401
+				? AUTH_RETRY_MS[Math.min(st.authRefusals, AUTH_RETRY_MS.length) - 1]
+				: f.status === 0
+					? Math.min(NETWORK_BACKOFF_MAX_MS, NETWORK_BACKOFF_BASE_MS * 2 ** n)
+					: Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** n);
 		st.retryAt = Date.now() + wait;
 	}
 	setStatus(plugin, "error", f.message);
@@ -493,6 +512,7 @@ async function cycle(plugin: MTGCollectionPlugin, reason: GithubSyncReason): Pro
 		st.retryAt = 0;
 		st.rateLimited = false;
 		st.rateLimitHits = 0;
+		st.authRefusals = 0;
 		st.lastOkAt = Date.now();
 		st.fatal = false;
 		setStatus(plugin, "idle", note);
@@ -603,7 +623,11 @@ export async function githubTestNow(this: MTGCollectionPlugin): Promise<GithubCo
 			lines: ['✕ Enable the option, enter the repository as "owner/name" and paste a token first.'],
 		};
 	}
-	return githubTestConnection(target);
+	const report = await githubTestConnection(target);
+	// A stopped sync stays stopped until the person acts (`fatal`, see githubSync); a connection that has just proved itself is
+	// that action. Without it the settings showed the green report for 2 s, then the engine's old red line again.
+	if (report.ok && this.github.fatal) void this.githubSync("manual");
+	return report;
 }
 
 // Visibility of the window the person is using (the focused one: a popout window's or the main one's), so a main window left hidden behind

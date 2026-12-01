@@ -1,9 +1,12 @@
 import {
 	Finish,
 	parseFinishValue,
+	parseLanguageValue,
+	parseConditionValue,
+	parseCustomPriceValue,
+	parseDateAddedValue,
 	GradingCompany,
 	GRADING_COMPANY_OPTIONS,
-	LANGUAGES,
 } from "../core/card-model";
 import {
 	searchScryfall,
@@ -208,6 +211,7 @@ export async function importDeckCsv(this: MTGCollectionPlugin,
 	const gradingGradeIdx = idx(["grade", "grading grade", "gradinggrade"]);
 	const gradingLabelIdx = idx(["grading label", "gradinglabel"]);
 	const customPriceIdx = idx(["custom price", "customprice"]);
+	const dateAddedIdx = idx(["creation date", "date added", "dateadded"]);
 
 	if (nameIdx === -1) {
 		throw new Error(
@@ -232,6 +236,7 @@ export async function importDeckCsv(this: MTGCollectionPlugin,
 		gradingGrade?: number;
 		gradingLabel?: string;
 		customPrice?: string;
+		dateAdded?: number;
 	}
 
 	const pending: PendingDeckRow[] = [];
@@ -241,7 +246,6 @@ export async function importDeckCsv(this: MTGCollectionPlugin,
 		if (!name) continue;
 		const qty = qtyIdx !== -1 ? Math.max(1, parseInt(row[qtyIdx], 10) || 1) : 1;
 		const finishRaw = finishIdx !== -1 ? row[finishIdx] : legacyFoilIdx !== -1 ? row[legacyFoilIdx] : "";
-		const langRaw = languageIdx !== -1 ? row[languageIdx]?.trim().toLowerCase() : "";
 		const gradingCompanyRaw = gradingCompanyIdx !== -1 ? row[gradingCompanyIdx]?.trim() : "";
 		const gradingCompany = GRADING_COMPANY_OPTIONS.some((g) => g.value === gradingCompanyRaw)
 			? (gradingCompanyRaw as GradingCompany)
@@ -252,7 +256,7 @@ export async function importDeckCsv(this: MTGCollectionPlugin,
 				? parseFloat(gradingGradeRaw)
 				: undefined;
 		const gradingLabel = gradingLabelIdx !== -1 ? row[gradingLabelIdx]?.trim() : "";
-		const customPrice = customPriceIdx !== -1 ? row[customPriceIdx]?.trim() : "";
+		const customPrice = parseCustomPriceValue(cell(row, customPriceIdx));
 		pending.push({
 			scryfallId: scryfallIdIdx !== -1 ? row[scryfallIdIdx]?.trim() : undefined,
 			name,
@@ -264,12 +268,13 @@ export async function importDeckCsv(this: MTGCollectionPlugin,
 			manaCost: cell(row, manaCostIdx),
 			qty,
 			finish: parseFinishValue(finishRaw),
-			language: LANGUAGES.some((l) => l.code === langRaw) ? langRaw : "",
-			condition: cell(row, conditionIdx),
+			language: parseLanguageValue(cell(row, languageIdx)),
+			condition: parseConditionValue(cell(row, conditionIdx)),
 			gradingCompany,
 			gradingGrade,
 			gradingLabel,
 			customPrice,
+			dateAdded: parseDateAddedValue(cell(row, dateAddedIdx), Date.now()),
 		});
 	}
 
@@ -341,7 +346,7 @@ export async function importDeckCsv(this: MTGCollectionPlugin,
 				colors: scry?.colors ?? [],
 				keywords: scry?.keywords ?? [],
 				count: row.qty,
-				dateAdded: now,
+				dateAdded: row.dateAdded ?? now,
 				dateModified: now,
 				borderColor: scry?.border_color ?? "",
 				frame: scry?.frame ?? "",
@@ -636,7 +641,7 @@ export async function importCsv(this: MTGCollectionPlugin,
 	text: string,
 	onProgress: (msg: string) => void,
 	targetListId?: string
-): Promise<{ added: number; updated: number; skipped: number }> {
+): Promise<{ added: number; updated: number; skipped: number; lists?: number }> {
 	const rows = parseCsv(text);
 	if (rows.length < 2) throw new Error("Empty or invalid CSV file.");
 
@@ -666,6 +671,9 @@ export async function importCsv(this: MTGCollectionPlugin,
 	const gradingGradeIdx = idx(["grade", "grading grade", "gradinggrade"]);
 	const gradingLabelIdx = idx(["grading label", "gradinglabel"]);
 	const customPriceIdx = idx(["custom price", "customprice"]);
+	const dateAddedIdx = idx(["creation date", "date added", "dateadded"]);
+	// The list a row belongs to: other apps write "List Name", this plugin's own export "List". Only read when no target list was chosen.
+	const listNameIdx = idx(["list name", "list"]);
 
 	if (nameIdx === -1) {
 		throw new Error(
@@ -691,6 +699,8 @@ export async function importCsv(this: MTGCollectionPlugin,
 		gradingGrade?: number;
 		gradingLabel?: string;
 		customPrice?: string;
+		dateAdded?: number;
+		listName: string;
 	}
 
 	const pending: PendingRow[] = [];
@@ -704,7 +714,6 @@ export async function importCsv(this: MTGCollectionPlugin,
 		// totals, the collection's value and the sort by price.
 		const qty = qtyIdx !== -1 ? Math.max(1, parseInt(row[qtyIdx], 10) || 1) : 1;
 		const finishRaw = finishIdx !== -1 ? row[finishIdx] : legacyFoilIdx !== -1 ? row[legacyFoilIdx] : "";
-		const langRaw = languageIdx !== -1 ? row[languageIdx]?.trim().toLowerCase() : "";
 		const gradingCompanyRaw = gradingCompanyIdx !== -1 ? row[gradingCompanyIdx]?.trim() : "";
 		const gradingCompany = GRADING_COMPANY_OPTIONS.some((g) => g.value === gradingCompanyRaw)
 			? (gradingCompanyRaw as GradingCompany)
@@ -715,7 +724,7 @@ export async function importCsv(this: MTGCollectionPlugin,
 				? parseFloat(gradingGradeRaw)
 				: undefined;
 		const gradingLabel = gradingLabelIdx !== -1 ? row[gradingLabelIdx]?.trim() : "";
-		const customPrice = customPriceIdx !== -1 ? row[customPriceIdx]?.trim() : "";
+		const customPrice = parseCustomPriceValue(cell(row, customPriceIdx));
 		pending.push({
 			scryfallId:
 				scryfallIdIdx !== -1 ? row[scryfallIdIdx]?.trim() : undefined,
@@ -728,16 +737,18 @@ export async function importCsv(this: MTGCollectionPlugin,
 			manaCost: cell(row, manaCostIdx),
 			qty,
 			finish: parseFinishValue(finishRaw),
-			// A missing/empty Language column (langRaw === "") or an unrecognized
-			// imported value (e.g. "Klingon") both end up at the same "" fallback (no
-			// language chosen, see getLanguage/types.ts) rather than an arbitrary
-			// English.
-			language: LANGUAGES.some((l) => l.code === langRaw) ? langRaw : "",
-			condition: cell(row, conditionIdx),
+			// A language or condition written as a code ("fr", "NM") or as its English name ("French", "Near Mint", what
+			// other apps write) is understood; a missing column, an empty cell or an unrecognized value (e.g. "Klingon")
+			// all end up at the same "" fallback (no language / condition chosen, see getLanguage/getCondition) rather
+			// than an arbitrary English or a condition no badge can show.
+			language: parseLanguageValue(cell(row, languageIdx)),
+			condition: parseConditionValue(cell(row, conditionIdx)),
 			gradingCompany,
 			gradingGrade,
 			gradingLabel,
 			customPrice,
+			dateAdded: parseDateAddedValue(cell(row, dateAddedIdx), Date.now()),
+			listName: cell(row, listNameIdx),
 		});
 	}
 
@@ -777,12 +788,18 @@ export async function importCsv(this: MTGCollectionPlugin,
 
 	let added = 0;
 	let updated = 0;
+	const touchedListIds = new Set<string>();
 
 	resolved.forEach((row) => {
 		const id = row.scryfallId!;
 		const scry = enrichMap.get(id);
 		const setName = scry?.set_name ?? row.setName ?? row.setCode ?? "Imported";
-		const listId = targetListId ?? this.getOrCreateListByName(setName).id;
+		// Without a target list (the import started from the lists' gallery) every row goes to the list its file names
+		// ("List Name" of other apps, "List" of this plugin's own export), created when it does not exist yet; a row with no
+		// list name, or a file with no such column, goes to a list named after the card's set. With a target list the
+		// file's list names are ignored: the person chose where everything goes.
+		const listId = targetListId ?? this.getOrCreateListByName(row.listName || setName).id;
+		touchedListIds.add(listId);
 		const existing = this.settings.collection.find(
 			(c) =>
 				c.scryfallId === id &&
@@ -840,7 +857,7 @@ export async function importCsv(this: MTGCollectionPlugin,
 				gradingLabel: row.gradingLabel,
 				customPrice: row.customPrice,
 				listId,
-				dateAdded: now,
+				dateAdded: row.dateAdded ?? now,
 				dateModified: now,
 				borderColor: scry?.border_color ?? "",
 				frame: scry?.frame ?? "",
@@ -853,7 +870,8 @@ export async function importCsv(this: MTGCollectionPlugin,
 	});
 
 	await this.saveSettings();
-	return { added, updated, skipped };
+	// How many lists the cards went to is only worth saying when the file chose them (no target list).
+	return { added, updated, skipped, ...(targetListId ? {} : { lists: touchedListIds.size }) };
 }
 
 // Same logic as importCsv, without condition/language: a wantlist card
@@ -888,6 +906,7 @@ export async function importWantlistCsv(this: MTGCollectionPlugin,
 	const rarityIdx = idx(["rarity"]);
 	const typeLineIdx = idx(["type line", "typeline"]);
 	const manaCostIdx = idx(["mana cost", "manacost"]);
+	const dateAddedIdx = idx(["creation date", "date added", "dateadded"]);
 
 	if (nameIdx === -1) {
 		throw new Error(
@@ -907,6 +926,7 @@ export async function importWantlistCsv(this: MTGCollectionPlugin,
 		manaCost: string;
 		qty: number;
 		finish: Finish;
+		dateAdded?: number;
 	}
 
 	const pending: PendingWantlistRow[] = [];
@@ -932,6 +952,7 @@ export async function importWantlistCsv(this: MTGCollectionPlugin,
 			manaCost: cell(row, manaCostIdx),
 			qty,
 			finish: parseFinishValue(finishRaw),
+			dateAdded: parseDateAddedValue(cell(row, dateAddedIdx), Date.now()),
 		});
 	}
 
@@ -1016,7 +1037,7 @@ export async function importWantlistCsv(this: MTGCollectionPlugin,
 				count: row.qty,
 				finish: row.finish,
 				listId: wantlistId,
-				dateAdded: now,
+				dateAdded: row.dateAdded ?? now,
 				dateModified: now,
 				borderColor: scry?.border_color ?? "",
 				frame: scry?.frame ?? "",

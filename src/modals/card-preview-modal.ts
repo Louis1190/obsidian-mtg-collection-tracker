@@ -4,7 +4,7 @@ import { applyModalOpenAnimation, addModalCloseButton } from "../ui/modal-animat
 import type { CardbaseMover } from "../api/cardbase";
 import { CARDBASE_VENDOR_LABELS, CARDBASE_FINISH_LABELS } from "../api/cardbase";
 import type { ScryfallImmutableSnapshot } from "../api/scryfall";
-import { buildCardTextInfo } from "../api/scryfall";
+import { buildCardTextInfo, getImageUrl } from "../api/scryfall";
 import { renderManaCostIcons, renderTextWithManaSymbols, renderCardDescriptionFaces } from "../ui/card-detail-fx";
 import { formatMoney } from "../core/price";
 // RARITY_SOLID_COLORS (not RARITY_COLORS/getRarityColor, api/scryfall.ts —
@@ -57,8 +57,7 @@ export class CardPreviewModal extends Modal {
 		const { contentEl } = this;
 		contentEl.addClass("mtg-card-preview-modal");
 
-		const imageUrl =
-			this.snapshot?.image_uris?.normal ?? this.snapshot?.card_faces?.[0]?.image_uris?.normal ?? "";
+		const imageUrl = this.snapshot ? getImageUrl(this.snapshot) : "";
 		const imgWrap = contentEl.createDiv({ cls: "mtg-card-preview-image-wrap" });
 		if (imageUrl) {
 			imgWrap.createEl("img", { cls: "mtg-card-preview-image", attr: { src: imageUrl } });

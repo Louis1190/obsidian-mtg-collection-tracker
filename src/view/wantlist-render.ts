@@ -16,7 +16,7 @@ import {
 	CardGroup,
 	RENDER_BATCH_SIZE,
 	sliceGroupsForRender,
-	groupAndSortCards,
+	groupAndSortWithTokensLast,
 } from "../core/card-sorting";
 import {
 	cardMatchesTokens,
@@ -40,7 +40,7 @@ import {
 	renderManaCostIcons,
 	setupPanelScrollFade,
 } from "../ui/card-detail-fx";
-import { renderCardsCountTitle } from "./shared-render-helpers";
+import { renderBackButton, renderCardsCountTitle, renderDetailStats, renderTokensCountTitle } from "./shared-render-helpers";
 import { createBulkActionsBar, replaceInBulkBar } from "./bulk-actions-bar";
 import { setupPinnedCarousel } from "./pinned-carousel";
 import { WantlistSettingsModal } from "../modals/wantlist-settings-modal";
@@ -457,7 +457,7 @@ export function triggerImportTxtIntoWantlist(this: MTGCollectionView, wantlistId
 }
 
 // Creates a card's thumbnail with the set symbol as a badge, bottom right,
-// colored according to rarity (as on real cards / Delver).
+// colored according to rarity (as on real cards).
 // Collapses/expands ONE row at a time via a pure CSS class
 // ("grid-template-rows: 0fr / 1fr" technique on the .mtg-card-row-outer
 // wrapper) — no measurement nor JS-driven animation, so no state to
@@ -714,10 +714,10 @@ export function renderWantlistTile(this: MTGCollectionView, grid: HTMLElement, g
 		textParent = content.createDiv({ cls: "mtg-set-tile-pinned-text" });
 	}
 
-	// Pictogram chosen manually (WantlistSettingsModal, "Choose icon") — same block/same
+	// Pictogram chosen manually (WantlistSettingsModal, "Icon") — same block/same
 	// reasoning as renderListTile (collection-render.ts, see its own comment), transposed as
 	// is on the wantlist side: never for the pinned tiles (no icon to set on the virtual
-	// aggregate "All Wanted", and the Inbox has its own pictogram, no "Choose icon").
+	// aggregate "All Wanted", and the Inbox has its own pictogram, no "Icon").
 	if (group.icon && !isInbox && !isVirtual) {
 		const iconRow = content.createDiv({ cls: "mtg-set-tile-icon-row" });
 		const iconCircle = iconRow.createDiv({ cls: "mtg-set-tile-pictogram-circle" });
@@ -762,7 +762,6 @@ export function renderWantlistTile(this: MTGCollectionView, grid: HTMLElement, g
 			return;
 		}
 		this.openWantlistId = group.id;
-		this.lastFocusedFilterKey = null;
 		this.wantlistCardFilterTokens = [];
 		this.wantlistCardFilterDraft = "";
 		this.selectedWantlistCardIds.clear();
@@ -990,13 +989,8 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 		headerBanner.addClass("has-cover");
 	}
 
-	const backBtn = headerBanner.createEl("button", {
-		text: "← Back to wantlists",
-		cls: "mtg-back-btn",
-	});
-	backBtn.addEventListener("click", () => {
+	renderBackButton(headerBanner, "Back to wantlists", () => {
 		this.openWantlistId = null;
-		this.lastFocusedFilterKey = null;
 		this.wantlistCardFilterTokens = [];
 		this.wantlistCardFilterDraft = "";
 		this.selectedWantlistCardIds.clear();
@@ -1026,10 +1020,11 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 	} else {
 		titleInfo.createEl("h3", { cls: "mtg-detail-title", text: group.name });
 	}
-	titleInfo.createDiv({
-		cls: "mtg-detail-title-stats",
-		text: `${group.cards.length} unique · ${group.totalQty} cards · ${formatMoney(group.totalValue, this.plugin.settings.priceCurrency)}`,
-	});
+	renderDetailStats(
+		titleInfo,
+		`${group.cards.length} unique · ${group.totalQty} cards`,
+		formatMoney(group.totalValue, this.plugin.settings.priceCurrency)
+	);
 
 	// "+ Add cards"/"Select cards"/"..." used to live on the title row, just
 	// above — moved here, to the right of the search bar, to gain vertical
@@ -1128,7 +1123,8 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 	if (this.lastWantlistDataSignature === dataSignature && this.cachedWantlistCardGroups) {
 		cardGroups = this.cachedWantlistCardGroups;
 	} else {
-		cardGroups = groupAndSortCards(
+		cardGroups = groupAndSortWithTokensLast(
+			group.cards,
 			filteredCards,
 			this.wantlistGroupBy,
 			this.wantlistSortBy,
@@ -1209,6 +1205,14 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 	this.lastRenderedWantlistGroupLabels = cardGroups.filter((g) => g.label).map((g) => g.label);
 
 	visibleGroups.forEach((cardGroup) => {
+		if (cardGroup.isTokens) {
+			renderTokensCountTitle(
+				list,
+				group.cards,
+				filteredCards,
+				this.wantlistCardFilterTokens.length > 0 || this.wantlistCardFilterDraft.length > 0
+			);
+		}
 		const groupRows: HTMLElement[] = [];
 		const isCollapsed = cardGroup.label ? this.wantlistCollapsedGroups.has(cardGroup.label) : false;
 

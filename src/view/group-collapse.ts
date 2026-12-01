@@ -117,7 +117,7 @@ export function toggleGroupRows(this: MTGCollectionView,
 
 export function flipListChange(this: MTGCollectionView, list: HTMLElement, mutate: () => void) {
 	const movables = Array.from(
-		list.querySelectorAll<HTMLElement>(".mtg-card-row-outer, .mtg-group-header")
+		list.querySelectorAll<HTMLElement>(".mtg-card-row-outer, .mtg-group-header, .mtg-tokens-title")
 	).filter((el) => !el.hasClass("mtg-hidden"));
 	const firstTops = movables.map((el) => el.getBoundingClientRect().top);
 

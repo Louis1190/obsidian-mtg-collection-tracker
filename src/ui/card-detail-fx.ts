@@ -5,6 +5,7 @@ import { CardbaseDayChange, CardbaseFinish, CardbasePriceHistory, CardbasePriceP
 import { UsdEurRate, convertUsdEur } from "../api/frankfurter";
 import { CardTextFace } from "../api/scryfall";
 import { setSvgMarkup } from "./svg-markup";
+import { usesFullScreenCardWindow } from "./card-window-layout";
 
 // Opens an external URL (clickable "Store Prices" columns: Card
 // Kingdom/Mana Pool/TCGplayer —
@@ -22,7 +23,7 @@ export function openExternalUrl(url: string | null | undefined): void {
 }
 
 export function usesArtHeader(card: { artCropUrl?: string; imageUrl?: string }): boolean {
-	return activeDocument.body.classList.contains("is-phone") && hasDistinctArtCrop(card);
+	return usesFullScreenCardWindow() && hasDistinctArtCrop(card);
 }
 
 // In art mode the name + previous/next arrows sit UNDER the banner, scrolling with the rest. The
@@ -198,6 +199,15 @@ export function arrangePanelForArt(
 	if (gradingBlock) placeRow.after(gradingBlock);
 }
 
+// How a tablet's backdrop canvas is built (see buildSmoothLayer): [width to resize to, radius of the blur made at that width], in order, from a 128px picture.
+// Down to 32px and back up to 128px with a blur at each size; a radius of 0 only resizes.
+const TABLET_BACKDROP_STAGES: readonly (readonly [number, number])[] = [
+	[64, 0],
+	[32, 1],
+	[64, 2],
+	[128, 3],
+];
+
 // Blurred background layer (art crop) + scrim of a card-detail modal, with a
 // crossfade between two illustrations when navigating previous/next rather
 // than a fade to black then to the new image. Shared by the three detail
@@ -257,9 +267,9 @@ export class BackgroundCrossfader {
 		preload.onload = () => {
 			// clear() can run between the request and the answer.
 			if (token !== this.token || !this.el) return;
-			// A phone paints a tiny smoothed canvas instead of a CSS-blurred layer, and keeps only the newest
+			// The full-screen window (a phone, a narrow tablet) paints a tiny smoothed canvas instead of a CSS-blurred layer, and keeps only the newest
 			// layer (see buildSmoothLayer).
-			const lean = activeDocument.body.classList.contains("is-phone");
+			const lean = usesFullScreenCardWindow();
 			const smooth = lean ? this.buildSmoothLayer(preload, container) : null;
 			const layer = smooth ?? this.el.createDiv({ cls: "mtg-card-detail-bg" });
 			if (!smooth) layer.style.backgroundImage = `url("${url}")`;
@@ -294,19 +304,12 @@ export class BackgroundCrossfader {
 		preload.src = url;
 	}
 
-	// The phone version of the blurred background (2026-10-18). A full-screen layer carrying `filter: blur(45px)` and
-	// `scale(1.15)` is a ~35 MB texture on a phone (537x1116 CSS px at 2.6 device pixels each), and up to ten of them piled
-	// up while browsing cards: after about a dozen next-card taps the real Android app stopped painting the content
-	// above them (banner, boxes gone, the DOM intact; reproduced in the emulator). A blurred image is only a few smooth
-	// colour blobs, so the artwork is drawn at 16 px wide, doubled step by step to 128 px (each step smooths), and the
-	// browser scales that tiny canvas up: a texture of a few KB, no filter. Cropped like `background-size: cover`.
-	// Returns null when no 2D context is available (the caller then falls back to the CSS layer).
 	private buildSmoothLayer(img: HTMLImageElement, container: HTMLElement): HTMLElement | null {
 		const iw = img.naturalWidth;
 		const ih = img.naturalHeight;
 		if (!iw || !ih) return null;
 		const aspect = container.clientWidth > 0 && container.clientHeight > 0 ? container.clientHeight / container.clientWidth : 2;
-		const step = (from: CanvasImageSource, sx: number, sy: number, sw: number, sh: number, w: number, h: number) => {
+		const plainCanvas = (w: number, h: number) => {
 			const canvas = createEl("canvas");
 			canvas.width = w;
 			canvas.height = h;
@@ -314,19 +317,53 @@ export class BackgroundCrossfader {
 			if (!ctx) return null;
 			ctx.imageSmoothingEnabled = true;
 			ctx.imageSmoothingQuality = "high";
-			ctx.drawImage(from, sx, sy, sw, sh, 0, 0, w, h);
-			return canvas;
+			return { canvas, ctx };
 		};
-		const w0 = 16;
-		const h0 = Math.max(8, Math.round(w0 * aspect));
-		// The part of the artwork a `cover` background of that shape would show.
-		const scale = Math.max(w0 / iw, h0 / ih);
-		const cw = w0 / scale;
-		const ch = h0 / scale;
-		let current = step(img, (iw - cw) / 2, (ih - ch) / 2, cw, ch, w0, h0);
-		for (let w = w0 * 2; current && w <= 128; w *= 2) {
-			const h = Math.round(w * (h0 / w0));
-			current = step(current, 0, 0, current.width, current.height, w, h);
+		const step = (from: CanvasImageSource, sx: number, sy: number, sw: number, sh: number, w: number, h: number) => {
+			const drawn = plainCanvas(w, h);
+			if (!drawn) return null;
+			drawn.ctx.drawImage(from, sx, sy, sw, sh, 0, 0, w, h);
+			return drawn.canvas;
+		};
+		// The part of the artwork a `cover` background of the container's shape would show, drawn `w` wide.
+		const cover = (w: number) => {
+			const h = Math.max(8, Math.round(w * aspect));
+			const scale = Math.max(w / iw, h / ih);
+			const cw = w / scale;
+			const ch = h / scale;
+			return step(img, (iw - cw) / 2, (ih - ch) / 2, cw, ch, w, h);
+		};
+		// A box blur along one axis: copies shifted by one more pixel each, the n-th laid at 1/n, which leaves their mean. The
+		// unshifted copy goes first: it covers the whole canvas, each shifted one leaves a strip bare along an edge.
+		const blurAlong = (from: HTMLCanvasElement, radius: number, dx: number, dy: number) => {
+			const drawn = plainCanvas(from.width, from.height);
+			if (!drawn) return null;
+			for (let n = 0; n <= 2 * radius; n++) {
+				const shift = n % 2 ? -Math.ceil(n / 2) : n / 2;
+				drawn.ctx.globalAlpha = 1 / (n + 1);
+				drawn.ctx.drawImage(from, shift * dx, shift * dy);
+			}
+			return drawn.canvas;
+		};
+		let current: HTMLCanvasElement | null;
+		if (activeDocument.body.classList.contains("is-tablet")) {
+			current = cover(128);
+			for (const [w, radius] of TABLET_BACKDROP_STAGES) {
+				current = current && step(current, 0, 0, current.width, current.height, w, Math.max(8, Math.round(w * aspect)));
+				// Two passes each way: one box blur still shows its square edges.
+				for (let pass = 0; radius > 0 && pass < 2; pass++) {
+					current = current && blurAlong(current, radius, 1, 0);
+					current = current && blurAlong(current, radius, 0, 1);
+				}
+			}
+		} else {
+			const w0 = 16;
+			current = cover(w0);
+			const h0 = current?.height ?? 0;
+			for (let w = w0 * 2; current && w <= 128; w *= 2) {
+				const h = Math.round(w * (h0 / w0));
+				current = step(current, 0, 0, current.width, current.height, w, h);
+			}
 		}
 		if (!current) return null;
 		current.addClass("mtg-card-detail-bg");

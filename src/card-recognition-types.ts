@@ -26,6 +26,8 @@ export interface AddCardsScanHost {
 	renderAddControl(block: HTMLElement, card: ScryfallCard, opts: AddControlOptions): () => void;
 	/** The list of scanned cards was shown or hidden: "Add all" follows it. */
 	updateAddAllButtonState(): void;
+	/** The codes of the sets the window's search asks for right now (its `set:` chips): a photo read from here shows their editions first. */
+	preferredSets(): string[];
 }
 
 /** One "Add cards" window's scan. */

@@ -5,6 +5,9 @@ import {
 	computeColorBreakdown,
 	computeTypeBreakdown,
 	computeRarityBreakdown,
+	computeOwnershipBreakdown,
+	OWNERSHIP_COLORS,
+	ownedPercent,
 	deckMinimumSize,
 	getDeckSizeStatus,
 	totalStatsCardCount,
@@ -50,6 +53,19 @@ describe("cardsInDeckStatsScope", () => {
 		];
 		const scoped = cardsInDeckStatsScope(cards).map((c) => c.name);
 		expect(scoped).toEqual(["Main", "Main2", "Cmd"]);
+	});
+
+	it("leaves out the tokens and the like, which are no part of a deck", () => {
+		const cards = [
+			// A token creature would otherwise count as a creature, in the curve and in the types.
+			makeDeckCard({ name: "Token", typeLine: "Token Creature — Zombie", setName: "A Set Tokens" }),
+			makeDeckCard({ name: "Helper", typeLine: "Card", setName: "A Set Tokens" }),
+			makeDeckCard({ name: "Art", typeLine: "Card // Card", setName: "A Set Art Series" }),
+			// One that makes tokens is a card like any other, and "Cardassian" is a creature type of real cards.
+			makeDeckCard({ name: "Maker", typeLine: "Sorcery", oracleText: "Create two 1/1 tokens." }),
+			makeDeckCard({ name: "Real", typeLine: "Legendary Creature — Cardassian Rogue" }),
+		];
+		expect(cardsInDeckStatsScope(cards).map((c) => c.name)).toEqual(["Maker", "Real"]);
 	});
 });
 
@@ -147,6 +163,53 @@ describe("totalStatsCardCount", () => {
 	});
 });
 
+describe("computeOwnershipBreakdown", () => {
+	it("counts a row's copies, treats an absent flag as owned and a false one as wanted", () => {
+		const slices = computeOwnershipBreakdown([
+			makeDeckCard({ count: 4 }), // flag absent: a deck from before the field
+			makeDeckCard({ count: 2, owned: true }),
+			makeDeckCard({ count: 3, owned: false }),
+		]);
+		expect(slices.map((s) => [s.label, s.count])).toEqual([
+			["Owned", 6],
+			["Wanted", 3],
+		]);
+	});
+
+	it("leaves out a side that has no card, so a complete deck is one slice", () => {
+		expect(computeOwnershipBreakdown([makeDeckCard({ count: 5 })]).map((s) => s.label)).toEqual(["Owned"]);
+		expect(computeOwnershipBreakdown([makeDeckCard({ count: 5, owned: false })]).map((s) => s.label)).toEqual(["Wanted"]);
+		expect(computeOwnershipBreakdown([])).toEqual([]);
+	});
+
+	it("uses the colours of the Wanted ribbon and of what is held", () => {
+		const [owned, wanted] = computeOwnershipBreakdown([makeDeckCard(), makeDeckCard({ owned: false })]);
+		expect(owned.color).toBe(OWNERSHIP_COLORS.owned);
+		expect(wanted.color).toBe(OWNERSHIP_COLORS.wanted);
+		expect(OWNERSHIP_COLORS.wanted).toBe("#ffb74d");
+	});
+});
+
+describe("ownedPercent", () => {
+	it("is the rounded share of copies held", () => {
+		expect(ownedPercent([makeDeckCard({ count: 3 }), makeDeckCard({ count: 1, owned: false })])).toBe(75);
+		expect(ownedPercent([makeDeckCard({ count: 1 }), makeDeckCard({ count: 2, owned: false })])).toBe(33);
+	});
+
+	it("is 100 only when nothing is wanted, and 0 only when nothing is held", () => {
+		expect(ownedPercent([makeDeckCard({ count: 7 })])).toBe(100);
+		expect(ownedPercent([makeDeckCard({ count: 7, owned: false })])).toBe(0);
+		expect(ownedPercent([])).toBe(0);
+	});
+
+	it("never rounds a deck that is not finished up to 100, nor a deck with a card down to 0", () => {
+		// 399 held, 1 wanted: 99.75 % would round to 100
+		expect(ownedPercent([makeDeckCard({ count: 399 }), makeDeckCard({ count: 1, owned: false })])).toBe(99);
+		// 1 held, 399 wanted: 0.25 % would round to 0
+		expect(ownedPercent([makeDeckCard({ count: 1 }), makeDeckCard({ count: 399, owned: false })])).toBe(1);
+	});
+});
+
 describe("computeRarityBreakdown", () => {
 	it("buckets by rarity and weighs by count", () => {
 		const cards = [
@@ -204,6 +267,17 @@ describe("getDeckSizeStatus", () => {
 		};
 		const status = getDeckSizeStatus(deck);
 		expect(status).toEqual({ mainboardCount: 59, minimum: 60, isBelowMinimum: true });
+	});
+
+	it("does not let tokens make up the minimum", () => {
+		const deck = {
+			format: undefined,
+			cards: [
+				makeDeckCard({ count: 55 }),
+				makeDeckCard({ count: 5, typeLine: "Token Creature — Goblin", setName: "A Set Tokens" }),
+			],
+		};
+		expect(getDeckSizeStatus(deck)).toEqual({ mainboardCount: 55, minimum: 60, isBelowMinimum: true });
 	});
 
 	it("is not below minimum once the mainboard reaches the threshold", () => {

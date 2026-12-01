@@ -1,5 +1,5 @@
 import { openPickerMenu } from "../ui/picker-menu";
-import { DECK_SORT_BY_OPTIONS, WANTLIST_SORT_BY_OPTIONS, SORT_BY_OPTIONS, DECK_GROUP_BY_OPTIONS, GROUP_BY_OPTIONS, phoneAwareViewMode } from "../core/card-sorting";
+import { DECK_SORT_BY_OPTIONS, WANTLIST_SORT_BY_OPTIONS, SORT_BY_OPTIONS, DECK_GROUP_BY_OPTIONS, GROUP_BY_OPTIONS, WANTLIST_GROUP_BY_OPTIONS, phoneAwareViewMode } from "../core/card-sorting";
 import { setIcon } from "obsidian";
 import type { MTGCollectionView } from "../view";
 
@@ -33,10 +33,10 @@ export function renderGroupSortBar(this: MTGCollectionView, scope: "list" | "dec
 
 	const sortOptions =
 		scope === "deck" ? DECK_SORT_BY_OPTIONS : scope === "wantlist" ? WANTLIST_SORT_BY_OPTIONS : SORT_BY_OPTIONS;
-	// "Category" (Commander/Mainboard/Sideboard/Maybeboard) only exists on the
-	// deck side (see DECK_GROUP_BY_OPTIONS, card-sorting.ts) — List/Wantlist
-	// keep GROUP_BY_OPTIONS as is.
-	const groupByOptions = scope === "deck" ? DECK_GROUP_BY_OPTIONS : GROUP_BY_OPTIONS;
+	// "Function" only exists on the deck side, "Language" not on the wantlist
+	// side (see the option tables in card-sorting.ts).
+	const groupByOptions =
+		scope === "deck" ? DECK_GROUP_BY_OPTIONS : scope === "wantlist" ? WANTLIST_GROUP_BY_OPTIONS : GROUP_BY_OPTIONS;
 	const groupBy = scope === "deck" ? this.deckGroupBy : scope === "wantlist" ? this.wantlistGroupBy : this.listGroupBy;
 	const sortBy = scope === "deck" ? this.deckSortBy : scope === "wantlist" ? this.wantlistSortBy : this.listSortBy;
 	const sortReverse =
@@ -71,17 +71,10 @@ export function renderGroupSortBar(this: MTGCollectionView, scope: "list" | "dec
 					this.render();
 				},
 			})),
-			// mtg-groupsort-picker-menu (styles.css): the generic .mtg-picker-menu
-			// caps at 260px and scrolls beyond — with 11 options on the deck side
-			// (DECK_GROUP_BY_OPTIONS, "Type" always being the last since the list is
-			// alphabetical), it falls well below the fold with no visual hint of
-			// scrolling (the scrollbar is invisible by default on macOS as long as you
-			// aren't actively scrolling) — hence a report "I can't see Group by Type"
-			// whereas the option does exist. This picker is anchored in the sticky
-			// header, always close to the top of the window, so a higher limit doesn't
-			// risk pushing the menu off-screen as it would for a generic picker
-			// anchored lower in a long list.
-			{ menuClass: "mtg-groupsort-picker-menu" }
+			// The generic menu stops at 260px and scrolls with no visual hint (the scrollbar stays hidden on macOS until you scroll):
+			// "Group by Type", the last row of an alphabetical list, was once reported as missing. This menu shows every row, and moves
+			// up when there is no room for them under the button.
+			{ keepInWindow: true }
 		);
 	});
 	const groupReverseBtn = groupCluster.createDiv({ cls: "mtg-groupsort-reverse-btn" });
@@ -121,8 +114,8 @@ export function renderGroupSortBar(this: MTGCollectionView, scope: "list" | "dec
 				},
 			})),
 			// Same reasoning as the "Group by" picker just above — "Sort by" goes up
-			// to 13 options (SORT_BY_OPTIONS, scope "list"), the larger of the two.
-			{ menuClass: "mtg-groupsort-picker-menu" }
+			// to 15 options (SORT_BY_OPTIONS, scope "list"), the larger of the two.
+			{ keepInWindow: true }
 		);
 	});
 	const sortReverseBtn = sortCluster.createDiv({ cls: "mtg-groupsort-reverse-btn" });
@@ -144,6 +137,8 @@ export function renderGroupSortBar(this: MTGCollectionView, scope: "list" | "dec
 		scope === "deck" ? this.deckViewMode : scope === "wantlist" ? this.wantlistViewMode : this.listViewMode
 	);
 	const viewCluster = bar.createDiv({ cls: "mtg-groupsort-cluster mtg-view-toggle" });
+	// For the stylesheet: where there is no room for the grid, the List button is drawn as the active one (view/grid-view-fit.ts).
+	viewCluster.toggleClass("is-grid-chosen", viewMode === "grid");
 
 	const listModeBtn = viewCluster.createDiv({ cls: "mtg-groupsort-reverse-btn mtg-viewmode-btn-list" });
 	setIcon(listModeBtn, "mtg-one-column");

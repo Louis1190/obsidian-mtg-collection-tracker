@@ -284,6 +284,117 @@ describe("buildScanCards", () => {
 	});
 });
 
+describe("the preference notes are short enough for a scanned card's block on a phone", () => {
+	// measured at 390px: two lines are shown (these fit whole at up to 54 characters with a four-letter code) and no pointer opens the rest
+	const first = card("mine", "Soul Burn", "pdsk", "3"); // a four-letter code, the usual longest
+	const other = card("other", "Soul Burn", "aaa", "4");
+	it("keeps the whole title-path notes within it", () => {
+		for (const [printed, weak] of [[null, false], [null, true]] as const) {
+			const r = buildScanCards([proposal(0, "soul burn", 0.9)], ROWS, [other, first], null, printed, false, weak, new Set(["pdsk"]));
+			expect(r.note.length).toBeLessThanOrEqual(54);
+		}
+	});
+});
+
+describe("buildScanCards with the sets the search asks for", () => {
+	const msc = new Set([SOUL_BURN[2].set]);
+	const WANTED = SOUL_BURN[2];
+
+	it("puts their edition first and says why before anything else", () => {
+		const r = buildScanCards([proposal(0, "soul burn", 0.9)], ROWS, SOUL_BURN, null, null, false, false, msc);
+		expect(r.cards[0].id).toBe(WANTED.id);
+		expect(r.note).toBe(`${WANTED.set.toUpperCase()} first, as in your search. Check your card.`);
+	});
+
+	it("says the name was only partly read when it was", () => {
+		const r = buildScanCards([proposal(0, "soul burn", 0.6)], ROWS, SOUL_BURN, null, null, false, true, msc);
+		expect(r.note).toBe(`Partly read: check it. ${WANTED.set.toUpperCase()} first, as in your search.`);
+	});
+
+	it("keeps the number's sentence when a read number matched several editions and the preference settled it", () => {
+		const twins = [card("other", "Soul Burn", "aaa", "82"), card("mine", "Soul Burn", "dsk", "82")];
+		const r = buildScanCards([FRENCH_SOUL_BURN], ROWS, twins, null, printedOf("82", null), false, false, new Set(["dsk"]));
+		expect(r.cards[0].id).toBe("mine");
+		expect(r.note).toBe("Number 82 matches. DSK first, as in your search.");
+	});
+
+	it("says the number only looked alike when it was one slip away", () => {
+		const twins = [card("other", "Soul Burn", "dsk", "82"), card("mine", "Soul Burn", "dsk", "182")];
+		const near = [card("elsewhere", "Soul Burn", "aaa", "5"), ...twins];
+		const r = buildScanCards([FRENCH_SOUL_BURN], ROWS, near, null, printedOf("83", "zz"), false, false, new Set(["dsk"]));
+		expect(r.match).toBe("none");
+		expect(r.note).toBe("DSK first, as in your search. Check your card.");
+		// "close" needs the set read to agree: both editions of that set are one slip from the number, and one of another set code beginning alike is not asked for
+		const close = [card("other", "Soul Burn", "dsx", "82"), card("mine", "Soul Burn", "dsk", "82")];
+		const shown = buildScanCards([FRENCH_SOUL_BURN], ROWS, close, null, printedOf("83", "ds"), false, false, new Set(["dsk"]));
+		expect(shown.match).toBe("close");
+		expect(shown.cards[0].id).toBe("mine");
+		expect(shown.note).toBe("Number looked like 83. DSK first, as in your search.");
+	});
+
+	it("leaves the card's own set and number first, with its own note", () => {
+		const without = buildScanCards([FRENCH_SOUL_BURN], ROWS, SOUL_BURN, null, printedOf("82", "spm"));
+		const asked = buildScanCards([FRENCH_SOUL_BURN], ROWS, SOUL_BURN, null, printedOf("82", "spm"), false, false, msc);
+		expect(asked.cards[0].id).toBe(without.cards[0].id);
+		expect(asked.note).toBe(without.note);
+	});
+
+	it("keeps the note of a match by the card's own set and number even if the preference settled a tie", () => {
+		// "PM" was read: SPM and PMR both agree with it as far as it goes, so nothing on the card tells the two apart
+		const twins = [card("other", "Soul Burn", "spm", "82"), card("mine", "Soul Burn", "pmr", "82")];
+		const r = buildScanCards([FRENCH_SOUL_BURN], ROWS, twins, null, printedOf("82", "pm"), false, false, new Set(["pmr"]));
+		expect(r.cards[0].id).toBe("mine");
+		expect(r.match).toBe("exact");
+		expect(r.note).toBe("Matched by the number printed on your card (PMR 82). Other editions follow.");
+	});
+
+	it("keeps their edition when a card has more editions than are shown", () => {
+		const many = [...Array.from({ length: MAX_SHOWN_PRINTINGS + 5 }, (_, i) => card(`p${i}`, "Soul Burn", "aaa", String(i + 100))), card("mine", "Soul Burn", "dsk", "3")];
+		const r = buildScanCards([proposal(0, "soul burn", 0.9)], ROWS, many, null, null, false, false, new Set(["dsk"]));
+		expect(r.cards[0].id).toBe("mine");
+		expect(r.cards).toHaveLength(MAX_SHOWN_PRINTINGS);
+	});
+});
+
+describe("startCardScan with the sets the search asks for", () => {
+	const read = () => result({ stoppedBy: "sure", reads: 3, proposals: [proposal(0, "soul burn", 1.7)] });
+	const page = (n: number) => Array.from({ length: n }, (_, i) => card(`p${i}`, "Soul Burn", "aaa", String(i + 100)));
+	const MINE = card("mine", "Soul Burn", "dsk", "3");
+	const run = async (firstPage: ScryfallCard[], preferredSets?: Set<string>) => {
+		const asked: (string[] | undefined)[] = [];
+		const { handle } = setup(read(), {
+			preferredSets,
+			lookupPrintings: async (_names, sets) => (asked.push(sets), sets ? [MINE] : firstPage),
+		});
+		const outcome = await handle.done;
+		return { asked, outcome };
+	};
+
+	it("asks for their editions by themselves when a card has more than a page of them, and shows them first", async () => {
+		const { asked, outcome } = await run(page(175), new Set(["dsk"]));
+		expect(asked).toEqual([undefined, ["dsk"]]);
+		expect(outcome.kind === "cards" && outcome.cards[0].id).toBe("mine");
+	});
+
+	it("asks once when the page holds every edition, or no set is asked for", async () => {
+		const short = await run([...page(3), MINE], new Set(["dsk"]));
+		expect(short.asked).toEqual([undefined]);
+		expect(short.outcome.kind === "cards" && short.outcome.cards[0].id).toBe("mine");
+		expect((await run(page(175))).asked).toEqual([undefined]);
+		expect((await run(page(175), new Set())).asked).toEqual([undefined]);
+	});
+});
+
+describe("startCardScan hands the sets asked for to the picture's reading", () => {
+	it("passes them with the other things the reading needs", async () => {
+		vi.mocked(readWithFingerprint).mockResolvedValue({ cards: [SOUL_BURN[0]], note: "found", weak: false });
+		const preferredSets = new Set(["dsk"]);
+		const { handle } = setup(result({}), { preferredSets, fingerprint: {} as FingerprintDeps });
+		await handle.done;
+		expect(vi.mocked(readWithFingerprint).mock.calls.at(-1)?.[2]?.preferredSets).toBe(preferredSets);
+	});
+});
+
 describe("startCardScan", () => {
 	it("draws a panel that waits for the reader, then follows the readings, then hands over the editions found", async () => {
 		const { panelEl, handle, asked, seen } = setup(

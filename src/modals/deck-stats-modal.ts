@@ -1,6 +1,13 @@
 import { App, Modal } from "obsidian";
 import type { Deck } from "../core/data-model";
-import { cardsInDeckStatsScope, computeColorBreakdown, computeManaCurve, computeTypeBreakdown } from "../core/deck-stats";
+import {
+	cardsInDeckStatsScope,
+	computeColorBreakdown,
+	computeManaCurve,
+	computeOwnershipBreakdown,
+	computeTypeBreakdown,
+	ownedPercent,
+} from "../core/deck-stats";
 import { renderColorPieChart, renderManaCurveChart, renderTypeBarChart } from "../ui/deck-stats-fx";
 import { applyModalOpenAnimation, closeModalAnimated, addModalCloseButton } from "../ui/modal-animation";
 
@@ -37,7 +44,11 @@ export class DeckStatsModal extends Modal {
 		if (scoped.length === 0) {
 			this.contentEl.createEl("p", {
 				cls: "mtg-status",
-				text: 'This deck is empty. Use "+ Add cards" to see statistics.',
+				// A deck may hold rows and still have nothing to count: only tokens, or only a sideboard.
+				text:
+					this.deck.cards.length === 0
+						? 'This deck is empty. Use "+ Add cards" to see statistics.'
+						: "No statistics yet: the mainboard has no cards (tokens are not counted).",
 			});
 			return;
 		}
@@ -46,6 +57,12 @@ export class DeckStatsModal extends Modal {
 		renderManaCurveChart(container.createDiv({ cls: "mtg-deck-stats-section" }), computeManaCurve(scoped));
 		renderColorPieChart(container.createDiv({ cls: "mtg-deck-stats-section" }), computeColorBreakdown(scoped));
 		renderTypeBarChart(container.createDiv({ cls: "mtg-deck-stats-section" }), computeTypeBreakdown(scoped));
+		// Same scope as the charts above (the mainboard). "Wanted" is the ribbon the deck's rows already carry.
+		renderColorPieChart(container.createDiv({ cls: "mtg-deck-stats-section" }), computeOwnershipBreakdown(scoped), true, {
+			title: "Owned cards",
+			ariaLabel: "Owned and wanted cards",
+			centre: { value: `${ownedPercent(scoped)}%`, unit: "owned" },
+		});
 	}
 
 	close() {

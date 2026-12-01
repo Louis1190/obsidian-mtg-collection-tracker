@@ -88,12 +88,22 @@ describe("registerCardSwipeNav", () => {
 		expect(go).toHaveBeenCalledWith("next");
 	});
 
-	it("does nothing off a phone (a tablet and a computer keep their arrows)", () => {
+	it("does nothing off a phone (a computer and a wide tablet keep their arrows)", () => {
 		document.body.classList.remove("is-phone");
 		swipe(plain, LEFT.from, LEFT.to);
 		expect(go).not.toHaveBeenCalled();
 		// ... and starts working as soon as the window becomes a phone one (is-phone flips live).
 		document.body.classList.add("is-phone");
+		swipe(plain, LEFT.from, LEFT.to);
+		expect(go).toHaveBeenCalledTimes(1);
+	});
+
+	it("works on a tablet in portrait, where the window is the phone's, and stops once it is turned", () => {
+		document.body.className = "is-tablet";
+		Object.defineProperty(window, "innerWidth", { value: 820, configurable: true });
+		swipe(plain, LEFT.from, LEFT.to);
+		expect(go).toHaveBeenCalledTimes(1);
+		Object.defineProperty(window, "innerWidth", { value: 1180, configurable: true });
 		swipe(plain, LEFT.from, LEFT.to);
 		expect(go).toHaveBeenCalledTimes(1);
 	});

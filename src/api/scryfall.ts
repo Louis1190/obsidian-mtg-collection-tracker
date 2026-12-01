@@ -8,6 +8,7 @@ import {
 	shouldTryAnyLanguage,
 	withPrintLanguage,
 } from "../core/foreign-print";
+import { pictureUrls, savedPictureUris, type ScryfallImageUris } from "../core/scryfall-images";
 
 /* -------------------------------------------------------------------------- */
 /*  Scryfall API helpers                                                      */
@@ -21,6 +22,8 @@ export interface ScryfallSetSummary {
 	set_type: string;
 	released_at?: string;
 	icon_svg_uri?: string;
+	// The set this one is attached to (tokens, promos, art cards, Commander decks…), see core/set-link.ts.
+	parent_set_code?: string;
 	digital: boolean;
 }
 
@@ -51,7 +54,8 @@ export interface ScryfallCard {
 	layout?: string;
 	/** the id of the illustration (the same on every printing that reuses the artwork); what the image fingerprint looks a card up by */
 	illustration_id?: string;
-	image_uris?: { normal?: string; small?: string; art_crop?: string };
+	// Read through pictureUrls (core/scryfall-images.ts): the names Scryfall sends changed in 2026.
+	image_uris?: ScryfallImageUris;
 	card_faces?: {
 		name?: string;
 		mana_cost?: string;
@@ -62,9 +66,11 @@ export interface ScryfallCard {
 		loyalty?: string;
 		// Each face of a double-faced card names its own illustrator (the two sides can differ).
 		artist?: string;
+		// A double-faced card has its colors here, not at the root.
+		colors?: string[];
 		/** on a double-faced card Scryfall gives the illustration to each face, not to the card */
 		illustration_id?: string;
-		image_uris?: { normal?: string; small?: string; art_crop?: string };
+		image_uris?: ScryfallImageUris;
 	}[];
 	prices?: {
 		usd?: string;
@@ -96,6 +102,10 @@ export interface ScryfallCard {
 	// print carrying the hit's `lang`/`printed_name` (see core/foreign-print.ts).
 	lang?: string;
 	printed_name?: string;
+	// The ways this printing exists ("nonfoil", "foil", "etched") and where ("paper", "arena", "mtgo"). Scryfall sends both on every card; they
+	// are not stored on the copies of the collection.
+	finishes?: string[];
+	games?: string[];
 }
 
 // Subset of ScryfallCard consumed by
@@ -146,13 +156,23 @@ export type ScryfallImmutableSnapshot = Pick<
 	| "type_line"
 >;
 
-// What is kept of `image_uris` / `purchase_uris` in a snapshot: exactly the sub-fields the types above declare and the
-// code reads (picture sizes normal/small/art_crop, the TCGplayer link). Scryfall sends six picture sizes and three shops,
-// and the five others were 58 % + 22 % of the 5.4 MB `scryfall-immutable-cache.json` on a real collection (2026-11-22):
-// the file is read whole into memory at every start and rewritten whole after each new entry. A new reader of another
-// size or shop adds its key HERE, or it would silently get `undefined` from an entry cached before.
-const SNAPSHOT_IMAGE_KEYS = ["normal", "small", "art_crop"] as const;
+// What is kept of `image_uris` / `purchase_uris` in a snapshot: the three pictures the plugin shows (savedPictureUris,
+// core/scryfall-images.ts) and the TCGplayer link. Scryfall sends many more picture sizes and three shops, and the unused
+// ones were 58 % + 22 % of the 5.4 MB `scryfall-immutable-cache.json` on a real collection (2026-11-22): the file is read
+// whole into memory at every start and rewritten whole after each new entry. A new reader of another picture or shop adds
+// it HERE, or it would silently get `undefined` from an entry cached before.
 const SNAPSHOT_PURCHASE_KEYS = ["tcgplayer"] as const;
+
+// The saved form of a card's or a face's pictures, which also turns the retired addresses of an entry cached earlier into
+// their replacements. The same object when it is already in that form; anything that is not a plain object comes back as
+// it came.
+function keptPictures(value: ScryfallImageUris | undefined): ScryfallImageUris | undefined {
+	if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) return value;
+	const saved = savedPictureUris(value) as Record<string, unknown>;
+	const own = Object.keys(value);
+	const unchanged = own.length === Object.keys(saved).length && own.every((k) => saved[k] === (value as Record<string, unknown>)[k]);
+	return unchanged ? value : saved;
+}
 
 // The same object when it already holds nothing else (so a caller can tell "nothing to do" by reference), a new
 // one with only the kept keys otherwise. Anything that is not a plain object is returned as it came: a validator
@@ -176,14 +196,14 @@ function keepOnly<T extends object>(value: T | undefined, keys: readonly string[
  */
 export function slimImmutableSnapshot<T extends ScryfallImmutableSnapshot>(snapshot: T): T {
 	if (snapshot === null || typeof snapshot !== "object") return snapshot;
-	const imageUris = keepOnly(snapshot.image_uris, SNAPSHOT_IMAGE_KEYS);
+	const imageUris = keptPictures(snapshot.image_uris);
 	const purchaseUris = keepOnly(snapshot.purchase_uris, SNAPSHOT_PURCHASE_KEYS);
 	let faces = snapshot.card_faces;
 	if (Array.isArray(faces)) {
 		let changed = false;
 		const next = faces.map((face) => {
 			if (face === null || typeof face !== "object") return face;
-			const uris = keepOnly(face.image_uris, SNAPSHOT_IMAGE_KEYS);
+			const uris = keptPictures(face.image_uris);
 			if (uris === face.image_uris) return face;
 			changed = true;
 			return { ...face, image_uris: uris };
@@ -316,13 +336,14 @@ export interface DoubleFacedImages {
 }
 
 export function getDoubleFacedImages(card: ScryfallImmutableSnapshot): DoubleFacedImages | null {
-	if (card.image_uris?.normal) return null;
+	if (pictureUrls(card.image_uris).full) return null;
 	const faces = card.card_faces;
 	if (!faces || faces.length < 2) return null;
-	const front = faces[0].image_uris?.normal;
-	const back = faces[1].image_uris?.normal;
+	const front = pictureUrls(faces[0].image_uris).full;
+	const backPictures = pictureUrls(faces[1].image_uris);
+	const back = backPictures.full;
 	if (!front || !back) return null;
-	return { front, back, backArt: faces[1].image_uris?.art_crop, backArtist: faces[1].artist };
+	return { front, back, backArt: backPictures.art, backArtist: faces[1].artist };
 }
 
 // "Split" cards (Fire // Ice, Dusk // Dawn...), including the Aftermath
@@ -691,24 +712,18 @@ export async function fetchLatestPaperPrintings(
 	};
 }
 
-export function getImageUrl(card: ScryfallCard): string {
-	if (card.image_uris?.normal) return card.image_uris.normal;
-	if (card.card_faces?.[0]?.image_uris?.normal)
-		return card.card_faces[0].image_uris.normal;
-	if (card.image_uris?.small) return card.image_uris.small;
-	return "";
+export function getImageUrl(card: Pick<ScryfallCard, "image_uris" | "card_faces">): string {
+	const own = pictureUrls(card.image_uris);
+	return own.full ?? pictureUrls(card.card_faces?.[0]?.image_uris).full ?? own.thumb ?? "";
 }
 
 // Just the card's artwork, without the frame or text: much better suited
 // to a background image (list tile) than a scan of the whole card.
-export function getArtCropUrl(card: ScryfallCard): string {
-	if (card.image_uris?.art_crop) return card.image_uris.art_crop;
-	if (card.card_faces?.[0]?.image_uris?.art_crop)
-		return card.card_faces[0].image_uris.art_crop;
-	return getImageUrl(card);
+export function getArtCropUrl(card: Pick<ScryfallCard, "image_uris" | "card_faces">): string {
+	return pictureUrls(card.image_uris).art ?? pictureUrls(card.card_faces?.[0]?.image_uris).art ?? getImageUrl(card);
 }
 
-// Color of the set symbol according to rarity, as on real cards / in Delver:
+// Color of the set symbol according to rarity, as on real cards:
 // gold for rare, silver for uncommon, white for common.
 export const RARITY_COLORS: Record<string, string> = {
 	mythic: "#d9662b",
@@ -721,6 +736,41 @@ export const RARITY_COLORS: Record<string, string> = {
 
 export function getRarityColor(rarity: string): string {
 	return RARITY_COLORS[rarity?.toLowerCase()] ?? "#ffffff";
+}
+
+// Far past the largest set (The List: 33 pages of 175 in November 2026): more pages than this is not a set.
+const SET_CARDS_MAX_PAGES = 60;
+
+// Every printing of one set, in the order of the collector numbers (a search for `e:<code>` already includes the cards of token, art and
+// promo sets). All the pages or nothing: part of a set would make cards read as missing from it that are not even listed. Null on any
+// failure, an empty list when Scryfall knows no card for the code. `onPage` is told how far the pages have got.
+export async function fetchSetCards(
+	code: string,
+	onPage?: (loaded: number, total: number) => void
+): Promise<ScryfallCard[] | null> {
+	if (!/^[a-z0-9]{2,8}$/.test(code)) return null;
+	const query = encodeURIComponent(`e:${code}`);
+	const cards: ScryfallCard[] = [];
+	for (let page = 1; page <= SET_CARDS_MAX_PAGES; page++) {
+		let res: RequestUrlResponse;
+		try {
+			res = await requestScryfall({
+				url: `https://api.scryfall.com/cards/search?q=${query}&order=set&dir=asc&unique=prints${page > 1 ? `&page=${page}` : ""}`,
+				headers: SCRYFALL_HEADERS,
+				throw: false,
+			});
+		} catch {
+			return null;
+		}
+		if (res.status === 404 && page === 1) return [];
+		if (res.status !== 200) return null;
+		const body = res.json as ScryfallListBody;
+		if (!Array.isArray(body.data)) return null;
+		cards.push(...body.data);
+		onPage?.(cards.length, typeof body.total_cards === "number" ? body.total_cards : cards.length);
+		if (!body.has_more) return cards;
+	}
+	return null;
 }
 
 // All existing printings of a card, by exact name (`!"Name"`), used to
@@ -763,7 +813,7 @@ export function chunk<T>(arr: T[], size: number): T[][] {
 // non-digital sets, only 337 distinct symbols). Used by dedupeSetsByIcon
 // below to keep only the most "main" entry per symbol, rather than listing
 // every variant separately for a visually identical icon
-// (ListSettingsModal, "Choose icon", "Set Symbol" grid).
+// (ListSettingsModal, "Icon", "Set Symbol" grid).
 const SET_TYPE_DEPRIORITIZED = new Set(["token", "memorabilia", "promo", "minigame"]);
 
 // sets.icon_svg_uri serves as the grouping key; a set with no known icon
@@ -836,7 +886,7 @@ export const SET_GROUP_ORDER: string[] = [...SET_TYPE_GROUPS.map((g) => g.label)
 // any innerHTML-style assignment.
 
 // Minimal "RFC 4180" CSV parser: handles quoted fields containing commas, line
-// breaks and escaped quotes (""). Needed because Delver exports contain
+// breaks and escaped quotes (""). Needed because the exports of other collection apps contain
 // multi-line rules text.
 export function parseCsv(text: string): string[][] {
 	const rows: string[][] = [];
@@ -989,13 +1039,21 @@ export async function fetchCardsByName(names: string[]): Promise<Map<string, Scr
 	return map;
 }
 
-// ALL the English printings of some English card names, newest first: ONE /cards/search request (unique=prints), the first page only (175). The name says which card,
+/** How many cards a page of /cards/search holds. */
+export const SEARCH_PAGE_SIZE = 175;
+
+// ALL the English printings of some English card names, newest first: ONE /cards/search request (unique=prints), the first page only (175). With `sets` (set codes), only the printings of those
+// sets: what the card recognition asks when a name has more printings than a page and the person's search is about a set. The name says which card,
 // not which edition: /cards/collection by name answers a default printing that was the wrong one for 6 of 14 cards on the first real phone test, so the card recognition
 // ranks these printings by what is printed on the card (recognition/printing-rank.ts). Never throws: a request that fails answers an empty list.
-export async function fetchPrintingsOfNames(names: string[]): Promise<ScryfallCard[]> {
+export async function fetchPrintingsOfNames(names: string[], sets: readonly string[] = []): Promise<ScryfallCard[]> {
 	const wanted = Array.from(new Set(names.map((n) => n.replace(/"/g, "").trim()).filter((n) => n !== ""))).slice(0, 5);
 	if (wanted.length === 0) return [];
-	const q = wanted.length === 1 ? `!"${wanted[0]}"` : `(${wanted.map((n) => `!"${n}"`).join(" or ")})`;
+	const codes = sets.filter((s) => /^[a-z0-9]{2,8}$/.test(s)).slice(0, 5);
+	// sets asked for, none of them a set code: nothing, never every set
+	if (sets.length > 0 && codes.length === 0) return [];
+	const named = wanted.length === 1 ? `!"${wanted[0]}"` : `(${wanted.map((n) => `!"${n}"`).join(" or ")})`;
+	const q = codes.length === 0 ? named : `${named} (${codes.map((s) => `e:${s}`).join(" or ")})`;
 	let res: RequestUrlResponse;
 	try {
 		res = await requestScryfall({

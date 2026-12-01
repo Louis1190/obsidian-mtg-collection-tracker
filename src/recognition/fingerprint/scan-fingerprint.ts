@@ -5,10 +5,11 @@
 
 import type { ScryfallCard } from "../../api/scryfall";
 import type { Quad } from "../card-finder";
+import { NO_PREFERENCE, preferenceRank } from "../printing-rank";
 import type { Photo } from "../scan";
 import { findCardOf, identifyCard, type FingerprintDb } from "./database";
 import { lookQueries, rankByLook } from "./look";
-import { buildFingerprintCards, CORNER_CHECK_SCORE, isNoMatch, worthLookingUp, type FingerprintTiles } from "./tiles";
+import { buildFingerprintCards, carriesFoundPicture, CORNER_CHECK_SCORE, cornerCouldTell, isNoMatch, preferenceChooses, worthLookingUp, type FingerprintTiles } from "./tiles";
 
 export interface FingerprintDeps {
 	/** the base (null: none yet, the caller falls back); `onProgress(done, total)` counts the shards while it loads */
@@ -20,8 +21,9 @@ export interface FingerprintDeps {
 	/** the finder; the real one by default */
 	findQuad?: (photo: Photo) => Quad | null;
 	/**
-	 * The printing the card's own corner names (the set code and number read from the photo, the card at that address from Scryfall), null when there is none or it cannot be read. Asked only when
-	 * the best score is too weak to trust alone (CORNER_CHECK_SCORE), at the same time as the printings are looked up; `outer`: the quad is the card's own edge. Absent: the corner is never read here.
+	 * The printing the card's own corner names (the set code and number read from the photo, the card at that address from Scryfall), null when there is none or it cannot be read. Asked when
+	 * the best score is too weak to trust alone (CORNER_CHECK_SCORE), at the same time as the printings are looked up; and, once they are known, when the search's sets are about to choose between
+	 * printings of the same picture. `outer`: the quad is the card's own edge. Absent: the corner is never read here.
 	 */
 	cornerCard?: (photo: Photo, quad: Quad, outer: boolean, signal: AbortSignal) => Promise<ScryfallCard | null>;
 }
@@ -36,6 +38,8 @@ export interface FingerprintHooks {
 	cornerTimeoutMs?: number;
 	/** a best score above this asks `cornerCard` (CORNER_CHECK_SCORE by default; a test sets its own) */
 	cornerCheckScore?: number;
+	/** the codes of the sets the person's search asks for: among printings the picture cannot tell apart, theirs go first (tiles.ts) */
+	preferredSets?: ReadonlySet<string>;
 }
 
 /** How long the scan waits for Scryfall's answer, and for the printings' pictures (without them the printings keep Scryfall's order). */
@@ -87,19 +91,25 @@ export async function readWithFingerprint(photo: Photo, deps: FingerprintDeps, h
 		if (isNoMatch(matches)) return null;
 		hooks.onProgress?.(0.7);
 		hooks.onStatus?.("Looking up the editions…");
+		const askCorner = deps.cornerCard
+			? () => withTimeout(deps.cornerCard!(photo, quad, outer, cornerAbort.signal), hooks.cornerTimeoutMs ?? CORNER_TIMEOUT_MS, null as ScryfallCard | null)
+			: null;
 		// a match too faint to trust alone (a card the base does not hold is answered a wrong one at about this strength): the card's own corner says which printing it is, read while Scryfall is asked
-		const cornerAsked =
-			deps.cornerCard && matches[0].score > (hooks.cornerCheckScore ?? CORNER_CHECK_SCORE)
-				? withTimeout(deps.cornerCard(photo, quad, outer, cornerAbort.signal), hooks.cornerTimeoutMs ?? CORNER_TIMEOUT_MS, null as ScryfallCard | null)
-				: null;
+		let cornerAsked = askCorner && matches[0].score > (hooks.cornerCheckScore ?? CORNER_CHECK_SCORE) ? askCorner() : null;
 		const asked = worthLookingUp(matches).map((m) => m.id);
 		const printings = await withTimeout(deps.lookupIllustrations(asked), hooks.lookupTimeoutMs ?? LOOKUP_TIMEOUT_MS, [] as ScryfallCard[]);
 		if (printings.length === 0 || aborted()) return null;
+		const preferred = hooks.preferredSets ?? NO_PREFERENCE;
+		// the search's sets are about to choose between printings of the same picture: the corner is read too, so that a copy from another set does not come first unnoticed (not when all of them
+		// are too old to print a set code)
+		const checkingPreference = !cornerAsked && !!askCorner && preferenceChooses(matches, printings, preferred) && cornerCouldTell(matches, printings);
+		if (checkingPreference) cornerAsked = askCorner();
 		hooks.onProgress?.(0.9);
 		if (cornerAsked) hooks.onStatus?.("Checking the number printed on your card…");
 		// several printings carry the best illustration (or a near tie's): put them in the order of their look. One printing, nothing to rank, no picture fetched.
 		const best = printings.filter((c) => c.illustration_id === matches[0].id).length;
-		const pool = printings.slice(0, LOOK_POOL);
+		// the search's sets first: theirs must be among the pictures looked at, wherever Scryfall put them
+		const pool = [...printings].sort((a, b) => preferenceRank(a.set, preferred) - preferenceRank(b.set, preferred)).slice(0, LOOK_POOL);
 		const pixelsAsked =
 			deps.cardPixels && (best > 1 || printings.length > 1)
 				? withTimeout(Promise.all(pool.map((c) => deps.cardPixels!(c).catch(() => null))), hooks.pixelsTimeoutMs ?? PIXELS_TIMEOUT_MS, null)
@@ -115,7 +125,10 @@ export async function readWithFingerprint(photo: Photo, deps: FingerprintDeps, h
 			);
 			lookOrder = new Map(ranked.map((c, i) => [c.id, i]));
 		}
-		return buildFingerprintCards(matches, printings, lookOrder, corner);
+		// A corner read only to check the preference speaks for an EDITION of the picture found. When it names a card with another picture, on a match strong enough not to have asked, the likelier
+		// story is a misread digit (one in 26 on the test photos): it is left aside.
+		const believed = corner && (!checkingPreference || carriesFoundPicture(corner, matches)) ? corner : null;
+		return buildFingerprintCards(matches, printings, lookOrder, believed, preferred);
 	} catch {
 		return null;
 	} finally {

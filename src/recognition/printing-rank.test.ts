@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PrintedInfo } from "./printed";
-import { matchPrinting, rankPrintings } from "./printing-rank";
+import { matchPrinting, rankPrintings, preferenceRank } from "./printing-rank";
 
 const p = (id: string, set: string, collector_number: string) => ({ id, set, collector_number });
 // The three printings of Masked Meower, newest first, as Scryfall gives them (the plugin proposed the first, the card is the second)
@@ -83,5 +83,73 @@ describe("rankPrintings", () => {
 	it("does not let looseness reorder printings that are not exact matches", () => {
 		const prints = [p("a", "x1", "5"), p("b", "x2", "6")];
 		expect(rankPrintings(prints, () => 0, read("99", "zzz")).ordered.map((x) => x.id)).toEqual(["a", "b"]);
+	});
+});
+
+describe("rankPrintings with the sets the search asks for", () => {
+	const LANDS = [p("new", "aaa", "1"), p("mine", "dsk", "2"), p("old", "bbb", "3")];
+	const dsk = new Set(["dsk"]);
+	const ids = (r: { ordered: { id: string }[] }) => r.ordered.map((x) => x.id);
+
+	it("puts their printing first among those nothing else tells apart, keeps the others' order, and says it chose", () => {
+		const r = rankPrintings(LANDS, () => 0, null, dsk);
+		expect(ids(r)).toEqual(["mine", "new", "old"]);
+		expect(r.preferenceChose).toBe(true);
+		expect(preferenceRank("DSK", dsk)).toBe(0); // whatever case a set code comes in
+		expect(preferenceRank("dsk2", dsk)).toBe(1);
+	});
+
+	it("changes nothing without a set asked for, or when none of them has the card", () => {
+		for (const preferred of [undefined, new Set<string>(), new Set(["zzz"])]) {
+			const r = rankPrintings(LANDS, () => 0, null, preferred);
+			expect(ids(r)).toEqual(["new", "mine", "old"]);
+			expect(r.preferenceChose).toBe(false);
+		}
+	});
+
+	it("did not choose when every printing it could have chosen between is of those sets", () => {
+		const r = rankPrintings([p("a", "dsk", "1"), p("b", "dsk", "2")], () => 0, null, dsk);
+		expect(r.preferenceChose).toBe(false);
+		// two sets asked for: either may lead, and nothing else is passed over
+		expect(rankPrintings([p("a", "dsk", "1"), p("b", "ulg", "2")], () => 0, null, new Set(["dsk", "ulg"])).preferenceChose).toBe(false);
+	});
+
+	it("never comes before what was read on the card: an exact match, a number, a set code", () => {
+		const exact = rankPrintings(LANDS, () => 0, read("3", "bbb"), dsk);
+		expect(ids(exact)[0]).toBe("old");
+		expect(exact.preferenceChose).toBe(false);
+		const number = rankPrintings(LANDS, () => 0, read("3", null), dsk);
+		expect(ids(number)).toEqual(["old", "mine", "new"]);
+		expect(number.preferenceChose).toBe(false);
+		const setOnly = rankPrintings(LANDS, () => 0, read(null, "bbb"), dsk);
+		expect(ids(setOnly)).toEqual(["old", "mine", "new"]);
+		expect(setOnly.preferenceChose).toBe(false);
+	});
+
+	it("settles a tie between printings the read number matches alike", () => {
+		const r = rankPrintings([p("other", "aaa", "7"), p("mine", "dsk", "7")], () => 0, read("7", null), dsk);
+		expect(ids(r)).toEqual(["mine", "other"]);
+		expect(r.preferenceChose).toBe(true);
+	});
+
+	it("does not beat the plainer of two exact matches (a promo's set code read short)", () => {
+		const r = rankPrintings([p("plain", "spm", "46"), p("promo", "pspm", "46")], () => 0, read("46", "spm"), new Set(["pspm"]));
+		expect(ids(r)).toEqual(["plain", "promo"]);
+		expect(r.preferenceChose).toBe(false);
+	});
+
+	it("did not choose when what was read already put its printing ahead of the others", () => {
+		// the plainer of two exact matches is the preferred one: the looser one was never a candidate to choose from
+		expect(rankPrintings([p("plain", "spm", "46"), p("promo", "pspm", "46")], () => 0, read("46", "spm"), new Set(["spm"])).preferenceChose).toBe(false);
+		// the number read is what put the preferred one first: it matches, the other does not
+		expect(rankPrintings([p("other", "aaa", "1"), p("mine", "dsk", "7")], () => 0, read("7", null), dsk).preferenceChose).toBe(false);
+		// nor is a printing of the next proposed name
+		expect(rankPrintings([p("first-name-mine", "dsk", "1"), p("second-name", "aaa", "2")], (x) => (x.id === "first-name-mine" ? 0 : 1), null, dsk).preferenceChose).toBe(false);
+	});
+
+	it("never lifts one proposed name over another", () => {
+		const r = rankPrintings([p("first-name", "aaa", "1"), p("second-name-mine", "dsk", "2")], (x) => (x.id === "first-name" ? 0 : 1), null, dsk);
+		expect(ids(r)).toEqual(["first-name", "second-name-mine"]);
+		expect(r.preferenceChose).toBe(false);
 	});
 });

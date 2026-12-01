@@ -2,6 +2,9 @@ import { cacheConflictCopies } from "../core/conflict-copies";
 import type MTGCollectionPlugin from "../plugin";
 import { CARDMARKET_ID_CACHE_FILENAME } from "./cardbase-cache";
 import { PRINTED_IMAGES_CACHE_FILENAME, PRINTED_NAMES_CACHE_FILENAME } from "./printed-names";
+import { SUMMARY_CACHE_FILES } from "./price-trend";
+import { SET_OUTLINES_CACHE_FILENAME } from "./set-cards";
+import { SET_SIZES_CACHE_FILENAME } from "./set-sizes";
 import {
 	ALL_SETS_CACHE_FILENAME,
 	ICON_CACHE_FILENAME,
@@ -26,6 +29,9 @@ export const REGENERABLE_CACHE_FILES: ReadonlySet<string> = new Set([
 	CARDMARKET_ID_CACHE_FILENAME,
 	PRINTED_NAMES_CACHE_FILENAME,
 	PRINTED_IMAGES_CACHE_FILENAME,
+	SET_SIZES_CACHE_FILENAME,
+	SET_OUTLINES_CACHE_FILENAME,
+	...Object.values(SUMMARY_CACHE_FILES),
 ]);
 
 // Deletes the Syncthing conflict copies of the caches (core/conflict-copies.ts says why they pile up). Silent and never

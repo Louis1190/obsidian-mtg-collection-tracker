@@ -1,3 +1,5 @@
+import { currentPictureUrl } from "./scryfall-images";
+
 /* -------------------------------------------------------------------------- */
 /*  Types                                                                      */
 /* -------------------------------------------------------------------------- */
@@ -296,11 +298,82 @@ export function getCondition(value: string): ConditionOption {
 	return CONDITIONS.find((c) => c.value === value) ?? UNSET_CONDITION;
 }
 
+// Readers for the CSV cells that name a language, a condition or a custom price, as OTHER tools write them. The plugin's own
+// export writes codes ("fr", "NM"); other tools write words ("French", "Near Mint", "Damaged") and "-" for a custom price nobody
+// set. Read as is, a language word matched no code (the language was dropped), a condition word was stored unchanged (a value
+// no badge, filter or merge understands) and the "-" became a note on every card, which also opened the grading block of each
+// card's window. A cell that cannot be understood is empty, never kept as typed.
+function normalizeWords(raw: string | undefined): string {
+	return (raw ?? "").toLowerCase().replace(/[()]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+// The two ways of writing the Chinese scripts that are not the label of LANGUAGES ("Chinese (Traditional)").
+const LANGUAGE_ALIASES: Record<string, string> = {
+	"simplified chinese": "zhs",
+	"traditional chinese": "zht",
+};
+
+// A language code ("fr", "ZHT") or its English name ("French", "Chinese Traditional", "Chinese (Traditional)") -> the plugin's
+// code; "" for an empty cell or a language the plugin has no entry for.
+export function parseLanguageValue(raw: string | undefined): string {
+	const v = normalizeWords(raw);
+	if (v === "") return "";
+	const known = LANGUAGES.find((l) => l.code === v || normalizeWords(l.label) === v);
+	return known?.code ?? LANGUAGE_ALIASES[v] ?? "";
+}
+
+// Spellings of a condition that are not the code or the label of CONDITIONS. "Damaged" is the old 5-tier scale's lowest tier,
+// which the plugin itself moves to "PO" when it loads old data (migrateDamagedCondition): the same answer here.
+const CONDITION_ALIASES: Record<string, string> = {
+	"lightly played": "LP",
+	damaged: "PO",
+	dmg: "PO",
+};
+
+// A condition code ("nm", "LP") or label ("Near Mint", "Light Played") -> the code of CONDITIONS; "" for an empty cell or a
+// condition the scale has no tier for.
+export function parseConditionValue(raw: string | undefined): string {
+	const v = normalizeWords(raw);
+	if (v === "") return "";
+	const known = CONDITIONS.find((c) => c.value.toLowerCase() === v || normalizeWords(c.label) === v);
+	return known?.value ?? CONDITION_ALIASES[v] ?? "";
+}
+
+// The custom price is a free note, so anything typed stays; only a cell holding nothing but dashes ("-", "–", "—") is the
+// placeholder of a tool that has no value to write, and is empty.
+export function parseCustomPriceValue(raw: string | undefined): string {
+	const v = (raw ?? "").trim();
+	return /^[-\u2013\u2014\u2212]+$/.test(v) ? "" : v;
+}
+
+// The day a card was entered in another tool ("Creation Date" in the export of another collection app: "2026-05-27T23:59:57", no time zone = this device's own),
+// as a timestamp for `dateAdded`, so a card that was entered months ago does not show as added today. Only ISO-style dates are
+// read (a "05/06/2026" cannot be told from the 5th of June or the 6th of May, so it is not guessed), the time of day is optional,
+// and what cannot be a real entry date is ignored (undefined: the importer then uses the moment of the import): a date before
+// Magic existed, and one in the future, which is clamped to `now` instead (a clock that is a little behind is not an error).
+const EARLIEST_DATE_ADDED = Date.UTC(1993, 0, 1);
+const ISO_DATE_PATTERN =
+	/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:[01]\d):?[0-5]\d)?)?$/;
+export function parseDateAddedValue(raw: string | undefined, now: number): number | undefined {
+	const v = (raw ?? "").trim();
+	if (!ISO_DATE_PATTERN.test(v)) return undefined;
+	const t = Date.parse(v.replace(" ", "T"));
+	if (Number.isNaN(t) || t < EARLIEST_DATE_ADDED) return undefined;
+	return Math.min(t, now);
+}
+
 // Limited Edition Alpha (1993) had visibly more rounded corners than the
 // rest of the Magic printings — reproduced via a dedicated CSS class
 // wherever a card image is displayed.
 export function isAlphaSet(setCode: string): boolean {
 	return setCode.toLowerCase() === "lea";
+}
+
+// The address to SHOW for a card's saved artwork ("" when it has none). The saved one may be of a format Scryfall retired
+// (core/scryfall-images.ts): `artCropUrl` is never put on screen or fetched without going through here
+// (__tests__/saved-artwork-address.test.ts).
+export function artworkUrl(card: { artCropUrl?: string }): string {
+	return currentPictureUrl(card.artCropUrl ?? "");
 }
 
 // True when the card carries the artwork ALONE: `artCropUrl` is filled and is not the

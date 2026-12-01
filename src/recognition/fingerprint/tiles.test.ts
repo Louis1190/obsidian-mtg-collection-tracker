@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ScryfallCard } from "../../api/scryfall";
 import type { Match } from "./database";
-import { buildFingerprintCards, CORNER_CHECK_SCORE, isNoMatch, MAX_FINGERPRINT_TILES, NEAR_TIE, NO_MATCH_SCORE, WEAK_SCORE, worthLookingUp } from "./tiles";
+import { buildFingerprintCards, carriesFoundPicture, cornerCouldTell, preferenceChooses, SET_CODE_PRINTED_SINCE, CORNER_CHECK_SCORE, isNoMatch, MAX_FINGERPRINT_TILES, NEAR_TIE, NO_MATCH_SCORE, WEAK_SCORE, worthLookingUp } from "./tiles";
 
 const match = (id: string, score: number): Match => ({ row: 0, id, score });
 const card = (id: string, illustration: string | undefined): ScryfallCard => ({ id, name: "N", set: "s", collector_number: id, illustration_id: illustration }) as unknown as ScryfallCard;
@@ -109,5 +109,105 @@ describe("the corner's printing", () => {
 		const m = [match("A", -12)];
 		const printings = [card("p1", "A"), card("p2", "A")];
 		expect(buildFingerprintCards(m, printings, new Map(), null)).toEqual(buildFingerprintCards(m, printings));
+	});
+});
+
+describe("the sets the search asks for", () => {
+	const of = (id: string, set: string, illustration: string): ScryfallCard => ({ ...card(id, illustration), set }) as ScryfallCard;
+	const dsk = new Set(["dsk"]);
+	const m = [match("A", -15)];
+	const SHARED = [of("new", "aaa", "A"), of("mine", "dsk", "A"), of("old", "bbb", "A")];
+
+	it("puts their printing of the picture first, even against the look, and says why before anything else", () => {
+		const t = buildFingerprintCards(m, SHARED, new Map([["old", 0], ["new", 1], ["mine", 2]]), null, dsk);
+		expect(ids(t)).toEqual(["mine", "old", "new"]);
+		expect(t?.note).toBe("DSK first, as in your search. Check your card.");
+		expect(t?.weak).toBe(false);
+	});
+
+	it("says a faint match is faint too", () => {
+		const t = buildFingerprintCards([match("A", WEAK_SCORE + 0.5)], SHARED, new Map(), null, dsk);
+		expect(t?.note).toBe("Faint match: check it. DSK first, as in your search.");
+		expect(t?.weak).toBe(true);
+	});
+
+	it("keeps the usual order and note when there was nothing to choose: no set asked for, none of them, or only them", () => {
+		const look = new Map([["old", 0]]);
+		for (const preferred of [new Set<string>(), new Set(["zzz"])]) {
+			const t = buildFingerprintCards(m, SHARED, look, null, preferred);
+			expect(ids(t)).toEqual(["old", "new", "mine"]);
+			expect(t?.note).toBe("3 editions of the card in your photo. Pick the one that matches your card.");
+		}
+		const only = buildFingerprintCards(m, [of("a", "dsk", "A"), of("b", "dsk", "A")], new Map([["b", 0]]), null, dsk);
+		expect(ids(only)).toEqual(["b", "a"]);
+		expect(only?.note).toBe("2 editions of the card in your photo. Pick the one that matches your card.");
+	});
+
+	it("orders by look between several sets asked for", () => {
+		const t = buildFingerprintCards(m, SHARED, new Map([["old", 0], ["mine", 1]]), null, new Set(["dsk", "bbb"]));
+		expect(ids(t)).toEqual(["old", "mine", "new"]);
+	});
+
+	it("never lifts another picture over the one the photo shows", () => {
+		const near = [match("A", -15), match("B", -14.5)];
+		const t = buildFingerprintCards(near, [of("best", "aaa", "A"), of("near-mine", "dsk", "B")], new Map(), null, dsk);
+		expect(ids(t)).toEqual(["best", "near-mine"]);
+		expect(t?.note).not.toMatch(/first, as in your search/);
+		expect(preferenceChooses(near, [of("best", "aaa", "A"), of("near-mine", "dsk", "B")], dsk)).toBe(false);
+	});
+
+	it("acts before the cut at the most tiles shown", () => {
+		const many = Array.from({ length: MAX_FINGERPRINT_TILES + 10 }, (_, i) => of(`p${i}`, "aaa", "A"));
+		const t = buildFingerprintCards(m, [...many, of("mine", "dsk", "A")], new Map(), null, dsk);
+		expect(ids(t)?.[0]).toBe("mine");
+		expect(t?.cards.length).toBe(MAX_FINGERPRINT_TILES);
+	});
+
+	it("gives way to the printing the card's own corner names", () => {
+		const t = buildFingerprintCards(m, SHARED, new Map(), SHARED[2], dsk);
+		expect(ids(t)).toEqual(["old", "mine", "new"]);
+		expect(t?.note).toMatch(/^Matched by the number printed on your card \(BBB old\), and the picture agrees\./);
+	});
+
+	it("chooses only between printings of the first picture there is", () => {
+		expect(preferenceChooses(m, SHARED, dsk)).toBe(true);
+		expect(preferenceChooses(m, SHARED, new Set())).toBe(false);
+		expect(preferenceChooses(m, SHARED, new Set(["zzz"]))).toBe(false);
+		expect(preferenceChooses(m, [of("a", "dsk", "A")], dsk)).toBe(false);
+		expect(preferenceChooses(m, [], dsk)).toBe(false);
+		expect(preferenceChooses([], SHARED, dsk)).toBe(false);
+		// Scryfall had nothing for the best picture: the near tie's printings are the first ones, and the choice is between them
+		const near = [match("A", -15), match("B", -14.5)];
+		expect(preferenceChooses(near, [of("x", "aaa", "B"), of("y", "dsk", "B")], dsk)).toBe(true);
+	});
+
+	it("reads the picture of a double-faced printing on its faces: grouped with it, and preferred only within it", () => {
+		const twoFaced = (id: string, set: string, illustration: string): ScryfallCard =>
+			({ ...card(id, undefined), set, card_faces: [{ illustration_id: illustration }, { illustration_id: `${illustration}-back` }] }) as unknown as ScryfallCard;
+		const near = [match("A", -15), match("B", -14.5)];
+		const printings = [twoFaced("near-mine", "dsk", "B"), twoFaced("best-other", "aaa", "A"), twoFaced("best-mine", "dsk", "A")];
+		expect(ids(buildFingerprintCards(near, printings, new Map(), null, dsk))).toEqual(["best-mine", "best-other", "near-mine"]);
+		expect(ids(buildFingerprintCards(near, printings))).toEqual(["best-other", "best-mine", "near-mine"]);
+	});
+
+	it("knows when no printing it chooses between can print a set code", () => {
+		const dated = (id: string, released: string | undefined, frame = "2003", illustration = "A"): ScryfallCard => ({ ...card(id, illustration), released_at: released, frame }) as ScryfallCard;
+		expect(cornerCouldTell(m, [dated("a", "1999-02-15", "1997"), dated("b", "2014-07-17")])).toBe(false);
+		expect(cornerCouldTell(m, [dated("a", "1999-02-15"), dated("b", SET_CODE_PRINTED_SINCE)])).toBe(true); // the day it started
+		expect(cornerCouldTell(m, [dated("a", "2021-06-18", "1997")])).toBe(true); // a recent reprint in the old frame prints its code
+		expect(cornerCouldTell(m, [dated("a", "2014-07-12", "2015")])).toBe(true); // the new frame, given out just before
+		expect(cornerCouldTell(m, [dated("a", undefined)])).toBe(true); // no date: it may
+		// only the printings of the first picture count
+		expect(cornerCouldTell([match("A", -15), match("B", -14.5)], [dated("a", "1999-02-15"), dated("b", "2024-01-01", "2015", "B")])).toBe(false);
+		expect(cornerCouldTell(m, [])).toBe(false);
+		expect(cornerCouldTell([], [dated("a", "2024-01-01")])).toBe(false);
+	});
+
+	it("knows whether a printing carries a picture that was found", () => {
+		const near = [match("A", -15), match("B", -14.5), match("C", -9)];
+		expect(carriesFoundPicture(card("x", "A"), near)).toBe(true);
+		expect(carriesFoundPicture(card("x", "B"), near)).toBe(true);
+		expect(carriesFoundPicture(card("x", "C"), near)).toBe(false);
+		expect(carriesFoundPicture(card("x", undefined), near)).toBe(false);
 	});
 });

@@ -283,7 +283,7 @@ export class CopyCardModal extends Modal {
 				textWrap.createDiv({ cls: "mtg-copy-card-gallery-value", text: value });
 			}
 		} else if (icon) {
-			// Manually chosen pictogram (ListSettingsModal, "Choose icon") — same
+			// Manually chosen pictogram (ListSettingsModal, "Icon") — same
 			// slightly-opaque circle as the Inbox tile above
 			// (.mtg-copy-card-gallery-pictogram, reused as is), placed in a nested row
 			// (mtg-copy-card-gallery-icon-row) rather than on
@@ -429,7 +429,7 @@ export class CopyCardModal extends Modal {
 			.filter((deck) => this.matchesSearch(deck.name))
 			.forEach((deck) => {
 				// Same manual/automatic choice (Deck.coverCardId, DeckSettingsModal's
-				// "Choose cover image") as the "My Decks" grid (renderDeckGrid) — rather
+				// "Cover image") as the "My Decks" grid (renderDeckGrid) — rather
 				// than the plain 1st card with an image found in deck.cards.
 				const cover = resolveDeckCoverImage(deck.cards, deck.coverCardId);
 				const totalQty = deck.cards.reduce((s, c) => s + c.count, 0);

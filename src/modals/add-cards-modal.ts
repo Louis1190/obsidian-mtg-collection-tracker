@@ -34,12 +34,13 @@ import {
 	CATEGORY_LABELS,
 	buildScryfallQueryFromChips,
 	extractExactLookupHints,
+	requestedSetCodes,
 	hasUnclosedQuote,
 	stripQuotesFromCommittedToken,
 	describeSearchFilters,
 } from "../core/card-search";
 import { ListGroup, WantlistGroup } from "../core/price";
-import type { SavedSearchFilter, DeckCard } from "../core/data-model";
+import type { SavedSearchFilter, DeckCard, LinkedSet } from "../core/data-model";
 import { getDeckCardCategory } from "../core/data-model";
 import type { CollectionCard, WantlistCard } from "../core/card-model";
 import { AddCardSearchSyntaxModal } from "./search-syntax-modals";
@@ -51,6 +52,7 @@ import { renderLoadingDots } from "../ui/card-detail-fx";
 import { setupChipRowScroll, setupWheelHorizontalScroll } from "../ui/chip-row-scroll";
 import { holdAtOffset, releaseOffset } from "../ui/flip";
 import { setSvgMarkup } from "../ui/svg-markup";
+import { keepFieldFocusOnPress } from "../ui/keep-field-focus";
 import { createAddCardsScan } from "../card-recognition-entry";
 import type { AddCardsScan } from "../card-recognition-types";
 
@@ -99,18 +101,15 @@ const HISTORY_AGGREGATE_THRESHOLD = 50;
 // Hard cap: above it, "Add all" refuses rather than attempt the operation.
 // addCardToCollection/undoAddToCollection (plugin.ts) find their row
 // through a .find()/.filter() that scans the WHOLE collection for every
-// card added/undone — O(N) per card, so O(N²) over the whole batch, and
-// none of it is split into asynchronous tasks (a single synchronous loop
-// per fetched page). Without a cap, adding the entire Magic catalog
-// (~96,000 printings, "unique=prints") to a real collection of a few
-// thousand cards would mean several BILLION .find() comparisons — on the
-// order of a minute (or more) in one go, JavaScript being single-threaded:
-// Obsidian would stay entirely frozen (no frame, no click possible) the
-// whole time, not merely "slow". 5000 remains a comfortably manageable
-// batch (a few seconds at most, even on a large existing collection) while
-// covering any realistic search filter — a user who literally wants the
-// ENTIRE catalog must narrow their search (a set/color/rarity filter, etc.)
-// rather than be able to freeze Obsidian in one click.
+// card added/undone — O(N) per card, and none of it is split into
+// asynchronous tasks (a single synchronous loop per fetched page).
+// Measured on the real addCardToCollection (code audit, 2026-11-15):
+// 0.64 s for 5 000 adds into 3 891 cards, 2 s at 20 000 cards, so an index
+// was rejected: the cap is comfortable at this size. A far higher cap (the
+// whole catalog, ~96,000 printings, "unique=prints") has never been
+// measured, and nothing yields to the screen meanwhile: measure it before
+// raising this. A user who wants more narrows the search (a set, color or
+// rarity filter, etc.).
 const ADD_ALL_HARD_CAP = 5000;
 
 /* -------------------------------------------------------------------------- */
@@ -226,6 +225,7 @@ export class AddCardsModal extends Modal {
 	private titleText: string;
 	private listGallery?: AddCardsModalOptions["listGallery"];
 	private onClosed?: () => void;
+	private linkedSet?: LinkedSet;
 	private chipTokens: string[] = [];
 	private chipDraft = "";
 	private chipSuggestionHighlightIndex = -1;
@@ -332,6 +332,15 @@ export class AddCardsModal extends Modal {
 		this.titleText = options.titleText ?? "Search Magic: The Gathering cards";
 		this.listGallery = options.listGallery;
 		this.onClosed = options.onClosed;
+		this.linkedSet = options.linkedSet;
+		if (options.linkedSet) this.chipTokens = [`set:${options.linkedSet.code}`];
+	}
+
+	// The name of a set from its code: from Scryfall's set list when it is loaded, else from the linked set of the
+	// list, which carries its own name.
+	private knownSetName(code: string): string | undefined {
+		const linked = this.linkedSet?.code === code.toLowerCase() ? this.linkedSet.name : undefined;
+		return this.plugin.getCachedSetSummary(code)?.name ?? linked;
 	}
 
 	// Autocompletion of the Set field: filters the complete list of sets by
@@ -363,6 +372,7 @@ export class AddCardsModal extends Modal {
 				"title",
 				isNegated ? "Currently excluding — click to include instead" : "Click to exclude instead"
 			);
+			keepFieldFocusOnPress(toggleNegateBtn);
 			toggleNegateBtn.addEventListener("click", (evt) => {
 				evt.stopPropagation();
 				this.chipTokens[index] = isNegated ? baseToken : `-${baseToken}`;
@@ -382,6 +392,7 @@ export class AddCardsModal extends Modal {
 						? "Currently matching only this color — click to match any card containing it"
 						: "Click to match only cards that are exactly this color"
 				);
+				keepFieldFocusOnPress(toggleExactBtn);
 				toggleExactBtn.addEventListener("click", (evt) => {
 					evt.stopPropagation();
 					this.chipTokens[index] = isExact ? baseToken : `=${baseToken}`;
@@ -393,14 +404,13 @@ export class AddCardsModal extends Modal {
 			if (SEARCH_SET_CODE_RE.test(baseToken)) {
 				chip.addClass("mtg-filter-chip-recognized");
 				const code = baseToken.slice(4);
-				const cached = this.plugin.getCachedSetSummary(code);
 				const iconEl = chip.createSpan({ cls: "mtg-filter-chip-icon" });
 				void this.plugin.getSetIconSvg(code).then((svg) => {
 					if (!svg) return;
 					setSvgMarkup(iconEl, svg);
 					applySvgColor(iconEl, "#ffffff");
 				});
-				chip.createSpan({ text: cached?.name ?? code.toUpperCase() });
+				chip.createSpan({ text: this.knownSetName(code) ?? code.toUpperCase() });
 			} else if (SEARCH_COLLECTOR_NUM_RE.test(baseToken)) {
 				chip.addClass("mtg-filter-chip-recognized");
 				chip.createSpan({ text: `# ${baseToken.slice(1)}` });
@@ -437,6 +447,7 @@ export class AddCardsModal extends Modal {
 
 			const removeBtn = chip.createSpan({ cls: "mtg-filter-chip-remove" });
 			setIcon(removeBtn, "x");
+			keepFieldFocusOnPress(removeBtn);
 			removeBtn.addEventListener("click", (evt) => {
 				evt.stopPropagation();
 				this.chipTokens.splice(index, 1);
@@ -573,8 +584,8 @@ export class AddCardsModal extends Modal {
 			const clearBtn = inner.createDiv({ cls: "mtg-filter-clear-btn" });
 			setIcon(clearBtn, "x-circle");
 			clearBtn.setAttribute("title", "Clear filter");
-			clearBtn.addEventListener("mousedown", (evt) => {
-				evt.preventDefault();
+			keepFieldFocusOnPress(clearBtn);
+			clearBtn.addEventListener("click", () => {
 				this.chipTokens = [];
 				this.chipDraft = "";
 				this.renderSearchChipBar();
@@ -776,6 +787,7 @@ export class AddCardsModal extends Modal {
 			resultsBlock,
 			renderAddControl: (block, card, opts) => this.renderAddControl(block, card, opts),
 			updateAddAllButtonState: () => this.updateAddAllButtonState(),
+			preferredSets: () => requestedSetCodes(this.chipTokens),
 		});
 
 		// 2-column row, each with its OWN distinct darkened background
@@ -963,7 +975,8 @@ export class AddCardsModal extends Modal {
 		}
 
 		this.updateAddAllButtonState();
-		void this.loadDefaultResults();
+		// With nothing in the search bar this shows the latest printings; with the list's set, that set's cards.
+		void this.runSearch();
 	}
 
 	// Empties resultsEl AND the state that depends on it (per-card "Add"
@@ -1429,7 +1442,7 @@ export class AddCardsModal extends Modal {
 		// icon/name of the "set:" chip itself a little higher in this file) —
 		// describeSearchFilters itself falls back to the uppercase code if this
 		// cache isn't warm yet.
-		const description = describeSearchFilters(allTokens, (code) => this.plugin.getCachedSetSummary(code)?.name);
+		const description = describeSearchFilters(allTokens, (code) => this.knownSetName(code));
 		this.filterDescriptionTextEl.setText(description || "No filter applied — showing every card.");
 	}
 

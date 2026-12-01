@@ -866,6 +866,13 @@ export function chipTokenToScryfallClause(token: string): string | null {
 export const SEARCH_COLLECTOR_NUM_RE = /^#\d+\S*$/;
 export const SEARCH_SET_CODE_RE = /^set:/i;
 
+// The codes of the sets the add search bar asks for: its positive "set:" chips (an excluded one starts with "-"), once each, in lower case. The scan of a photo puts the editions of
+// those sets first (recognition/printing-rank.ts); a list linked to a set puts its chip in the bar by itself, and removing the chip ends it.
+export function requestedSetCodes(tokens: readonly string[]): string[] {
+	const codes = tokens.filter((t) => SEARCH_SET_CODE_RE.test(t)).map((t) => t.slice(4).trim().toLowerCase());
+	return [...new Set(codes)].filter((c) => c !== "");
+}
+
 export function buildScryfallQueryFromChips(tokens: string[], draft: string): string {
 	const allTokens = draft.trim() ? [...tokens, draft] : tokens;
 	const parts: string[] = [];

@@ -1,5 +1,6 @@
 import { classifySwipe, startsAtScreenEdge, velocityOf, type SwipeSample } from "../core/card-swipe";
 import { closeOpenPickerMenu } from "./picker-menu";
+import { usesFullScreenCardWindow } from "./card-window-layout";
 
 
 export type SwipeNav = (direction: "prev" | "next") => void;
@@ -43,8 +44,8 @@ function attach(contentEl: HTMLElement): void {
 		"touchstart",
 		(evt) => {
 			start = null;
-			// Read at each touch, like usesArtHeader: Obsidian flips `is-phone` live with the window size.
-			if (!activeDocument.body.classList.contains("is-phone")) return;
+			// The full-screen window only, read at each touch like usesArtHeader: it can change while the window is open.
+			if (!usesFullScreenCardWindow()) return;
 			// No nav header = the "Remove this card?" screen, where nothing is displayed to move away from.
 			if (evt.touches.length !== 1 || !contentEl.querySelector(".mtg-card-detail-nav-header")) return;
 			const touch = evt.touches[0];

@@ -16,6 +16,8 @@ import {
 	GITHUB_MIN_GAP_MS,
 	GITHUB_BUSY_GAP_MS,
 	GITHUB_BUSY_PUSHES,
+	AUTH_MAX_ATTEMPTS,
+	AUTH_RETRY_MS,
 } from "./github-sync";
 import {
 	Obj,
@@ -207,6 +209,42 @@ describe("two devices through GitHub", () => {
 		expect(ipad.settings.collection[0]).toBe(held); // an open modal keeps a live object
 		expect(held.count).toBe(5);
 		expect(gh.count("PUT")).toBe(puts + 1);
+	});
+
+	it("a list's linked set travels in the common shard, and removing it travels too", async () => {
+		const mac = await ghDevice([card("a")], 1000);
+		mac.settings.lists = [{ id: "l1", name: "Duskmourn", dateCreated: 1 }];
+		await mac.persistSettings();
+		mac.resetGithubSync();
+		await mac.github.chain;
+		const ipad = await cloneDevice(mac);
+		enableGithub(ipad, gh);
+		await sync(ipad, "startup");
+		const listOn = (settings: Obj) => settings.lists.find((l: Obj) => l.id === "l1");
+
+		setNow(2000);
+		listOn(mac.settings).linkedSet = { code: "dsk", name: "Duskmourn: House of Horror" };
+		await mac.persistSettings();
+		mac.markGithubDirty();
+		await sync(mac, "push");
+		expect(gh.putPaths.at(-1)).toBe(GH_CORE);
+		await sync(ipad, "poll");
+		expect(listOn(ipad.settings).linkedSet).toEqual({ code: "dsk", name: "Duskmourn: House of Horror" });
+
+		setNow(3000);
+		delete listOn(mac.settings).linkedSet;
+		await mac.persistSettings();
+		mac.markGithubDirty();
+		await sync(mac, "push");
+		await sync(ipad, "poll");
+		expect("linkedSet" in listOn(ipad.settings)).toBe(false);
+		const puts = gh.count("PUT");
+		ipad.markGithubDirty();
+		await sync(ipad, "push");
+		await sync(mac, "poll");
+		expect("linkedSet" in listOn(mac.settings)).toBe(false);
+		expect("linkedSet" in listOn(remote())).toBe(false);
+		expect(gh.count("PUT")).toBe(puts); // both agree: nothing left to send
 	});
 
 	it("a deletion travels as a tombstone in the common shard, and empties nothing else", async () => {
@@ -992,11 +1030,26 @@ describe("failures", () => {
 		expect(dev.github.failures).toBe(0);
 	});
 
-	it("a rejected token stops the sync with one notice, until the user acts", async () => {
+	// Drives the engine through `times` more cycles, each past the wait that followed the previous refusal.
+	const cycleAgain = async (dev: Obj, times: number) => {
+		for (let i = 0; i < times; i++) {
+			setNow(Date.now() + 2 * 60 * 1000);
+			await sync(dev, "poll");
+		}
+	};
+
+	it("a token GitHub keeps rejecting stops the sync after a few tries, with one notice, until the user acts", async () => {
 		const dev = await ghDevice([card("a")]);
 		gh.token = "something-else";
 		dev.resetGithubSync();
 		await dev.github.chain;
+		// The first refusals are retried and say nothing: a 401 is not always the token's fault.
+		for (let i = 1; i < AUTH_MAX_ATTEMPTS; i++) {
+			expect(dev.github.authRefusals).toBe(i);
+			expect(dev.github.fatal).toBe(false);
+			expect(mocks.notices).toEqual([]);
+			await cycleAgain(dev, 1);
+		}
 		expect(dev.github.fatal).toBe(true);
 		expect(mocks.notices.filter((m) => m.includes("GitHub sync stopped"))).toHaveLength(1);
 		gh.calls.length = 0;
@@ -1009,6 +1062,94 @@ describe("failures", () => {
 		dev.resetGithubSync();
 		await dev.github.chain;
 		expect(dev.github.fatal).toBe(false);
+		expect(remote().collection).toHaveLength(1);
+	});
+
+	// Found 2026-11-24: one 401 right after a success stopped the sync for good although the token was fine.
+	it("a refusal that GitHub takes back a moment later does not stop the sync", async () => {
+		const dev = await ghDevice([card("a")]);
+		const good = gh.token;
+		gh.token = "something-else";
+		dev.resetGithubSync();
+		await dev.github.chain;
+		expect(dev.github.fatal).toBe(false);
+		expect(dev.github.status.state).toBe("error");
+		expect(githubStatusLine(dev as never)).toMatch(/refused the token just now/);
+		expect(mocks.notices).toEqual([]);
+
+		gh.token = good; // the glitch is over
+		gh.calls.length = 0;
+		await sync(dev, "poll"); // still inside the wait: GitHub is not asked again
+		expect(gh.calls).toEqual([]);
+		setNow(1_000_000 + AUTH_RETRY_MS[0] + 1);
+		await sync(dev, "poll");
+		expect(dev.github.status.state).toBe("idle");
+		expect(dev.github.authRefusals).toBe(0);
+		expect(remote().collection).toHaveLength(1);
+		expect(mocks.notices).toEqual([]);
+	});
+
+	it("refusals only stop the sync when they come in a row: a success starts the count again", async () => {
+		const dev = await ghDevice([card("a")]);
+		const good = gh.token;
+		gh.token = "something-else";
+		dev.resetGithubSync();
+		await dev.github.chain;
+		await cycleAgain(dev, AUTH_MAX_ATTEMPTS - 2);
+		expect(dev.github.authRefusals).toBe(AUTH_MAX_ATTEMPTS - 1); // one short of stopping
+
+		gh.token = good;
+		await cycleAgain(dev, 1);
+		expect(dev.github.status.state).toBe("idle");
+		expect(dev.github.authRefusals).toBe(0);
+
+		gh.token = "something-else";
+		await cycleAgain(dev, AUTH_MAX_ATTEMPTS - 1);
+		expect(dev.github.authRefusals).toBe(AUTH_MAX_ATTEMPTS - 1);
+		expect(dev.github.fatal).toBe(false);
+		expect(mocks.notices).toEqual([]);
+	});
+
+	it("another kind of failure between two refusals breaks the run too", async () => {
+		const dev = await ghDevice([card("a")]);
+		const good = gh.token;
+		gh.token = "something-else";
+		dev.resetGithubSync();
+		await dev.github.chain;
+		await cycleAgain(dev, AUTH_MAX_ATTEMPTS - 2);
+		expect(dev.github.authRefusals).toBe(AUTH_MAX_ATTEMPTS - 1);
+		gh.token = good;
+		gh.offline = true; // a failure of another kind (no answer at all)
+		await cycleAgain(dev, 1);
+		expect(dev.github.status.state).toBe("error"); // it really failed (a cycle that succeeds would also reset the count)
+		expect(dev.github.authRefusals).toBe(0);
+		gh.offline = false;
+		gh.token = "something-else";
+		await cycleAgain(dev, 1);
+		expect(dev.github.authRefusals).toBe(1);
+		expect(dev.github.fatal).toBe(false);
+	});
+
+	it("a successful connection test restarts a stopped sync; a failed one leaves it stopped", async () => {
+		const dev = await ghDevice([card("a")]);
+		const good = gh.token;
+		gh.token = "something-else";
+		dev.resetGithubSync();
+		await dev.github.chain;
+		await cycleAgain(dev, AUTH_MAX_ATTEMPTS - 1);
+		expect(dev.github.fatal).toBe(true);
+
+		const failed = await dev.githubTestNow();
+		await dev.github.chain;
+		expect(failed.ok).toBe(false);
+		expect(dev.github.fatal).toBe(true);
+
+		gh.token = good; // the token the device holds is accepted again
+		const report = await dev.githubTestNow();
+		await dev.github.chain;
+		expect(report.ok).toBe(true);
+		expect(dev.github.fatal).toBe(false);
+		expect(dev.github.status.state).toBe("idle");
 		expect(remote().collection).toHaveLength(1);
 	});
 
@@ -1232,6 +1373,11 @@ describe("the status shown on Home", () => {
 		gh.token = "something-else";
 		dev.resetGithubSync();
 		await dev.github.chain;
+		// The first refusals only delay (see AUTH_MAX_ATTEMPTS); the sync has stopped after the last one.
+		for (let i = 1; i < AUTH_MAX_ATTEMPTS; i++) {
+			setNow(Date.now() + 2 * 60 * 1000);
+			await sync(dev, "poll");
+		}
 		const s = dev.githubHomeStatus()!;
 		expect(s.tone).toBe("error");
 		expect(s.text).toMatch(/rejected the token/);

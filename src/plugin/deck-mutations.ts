@@ -338,7 +338,9 @@ export function addCollectionCardToDeck(this: MTGCollectionPlugin, card: DeckSou
 	if (!deck) return;
 	const existing = deck.cards.find((c) => c.scryfallId === card.scryfallId);
 	if (existing) {
-		existing.count += 1;
+		// All the copies the source row holds, like copyCollectionCardToList and copyDeckCardToDeck: adding 1 here
+		// made "Move list to a deck" destroy every copy beyond the first (it removes the source rows afterwards).
+		existing.count += card.count;
 		existing.owned = true;
 		existing.dateModified = Date.now();
 	} else {
@@ -358,7 +360,7 @@ export function addCollectionCardToDeck(this: MTGCollectionPlugin, card: DeckSou
 			artist: card.artist,
 			colors: card.colors,
 			keywords: card.keywords,
-			count: 1,
+			count: card.count,
 			dateAdded: now,
 			dateModified: now,
 			owned: true,
@@ -396,7 +398,7 @@ export function addWantlistCardToDeck(this: MTGCollectionPlugin, card: DeckSourc
 	if (!deck) return;
 	const existing = deck.cards.find((c) => c.scryfallId === card.scryfallId);
 	if (existing) {
-		existing.count += 1;
+		existing.count += card.count;
 		existing.dateModified = Date.now();
 	} else {
 		const now = Date.now();
@@ -415,7 +417,7 @@ export function addWantlistCardToDeck(this: MTGCollectionPlugin, card: DeckSourc
 			artist: card.artist,
 			colors: card.colors,
 			keywords: card.keywords,
-			count: 1,
+			count: card.count,
 			dateAdded: now,
 			dateModified: now,
 			owned: false,

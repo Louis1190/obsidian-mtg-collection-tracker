@@ -7,6 +7,10 @@ import {
 	LANGUAGES,
 	getCondition,
 	CONDITIONS,
+	parseLanguageValue,
+	parseConditionValue,
+	parseCustomPriceValue,
+	parseDateAddedValue,
 	isAlphaSet,
 	hasDistinctArtCrop,
 	formatArtistCredit,
@@ -102,6 +106,134 @@ describe("getCondition", () => {
 		expect(getCondition("").label).toBe("None");
 		expect(getCondition("xx").label).toBe("None");
 	});
+});
+
+// The CSV cells of other tools: they write "French" and "Near Mint" where the plugin's own export writes "fr" and "NM".
+describe("parseLanguageValue", () => {
+	it.each([
+		["fr", "fr"],
+		["FR", "fr"],
+		[" zht ", "zht"],
+		["French", "fr"],
+		["english", "en"],
+		["Japanese", "ja"],
+		["German", "de"],
+		["Italian", "it"],
+		["Korean", "ko"],
+		["Portuguese", "pt"],
+		["Spanish", "es"],
+		["Russian", "ru"],
+		["Chinese Traditional", "zht"],
+		["Chinese (Traditional)", "zht"],
+		["Chinese Simplified", "zhs"],
+		["Chinese  (Simplified) ", "zhs"],
+		["Traditional Chinese", "zht"],
+		["Simplified Chinese", "zhs"],
+	])("reads %j as %j", (raw, code) => {
+		expect(parseLanguageValue(raw)).toBe(code);
+	});
+
+	it.each([[""], ["   "], [undefined], ["Klingon"], ["Phyrexian"], ["Chinese"], ["fre"], ["frenchy"]])(
+		"reads %j as no language",
+		(raw) => {
+			expect(parseLanguageValue(raw)).toBe("");
+		}
+	);
+
+	it("understands the code and the label of every language of the picker", () => {
+		for (const l of LANGUAGES) {
+			expect(parseLanguageValue(l.code)).toBe(l.code);
+			expect(parseLanguageValue(l.label)).toBe(l.code);
+		}
+	});
+});
+
+describe("parseConditionValue", () => {
+	it.each([
+		["NM", "NM"],
+		["nm", "NM"],
+		[" lp ", "LP"],
+		["Near Mint", "NM"],
+		["near  mint", "NM"],
+		["Light Played", "LP"],
+		["Lightly Played", "LP"],
+		["Played", "PL"],
+		["Mint", "MT"],
+		["Excellent", "EX"],
+		["Good", "GD"],
+		["Poor", "PO"],
+		["Damaged", "PO"],
+		["DMG", "PO"],
+	])("reads %j as %j", (raw, value) => {
+		expect(parseConditionValue(raw)).toBe(value);
+	});
+
+	it.each([[""], ["   "], [undefined], ["Klingon"], ["Heavily Played"], ["N"], ["near"]])(
+		"reads %j as no condition",
+		(raw) => {
+			expect(parseConditionValue(raw)).toBe("");
+		}
+	);
+
+	it("understands the code and the label of every tier of the scale", () => {
+		for (const c of CONDITIONS) {
+			expect(parseConditionValue(c.value)).toBe(c.value);
+			expect(parseConditionValue(c.label)).toBe(c.value);
+		}
+	});
+});
+
+describe("parseCustomPriceValue", () => {
+	it.each([["-"], ["--"], [" - "], ["\u2013"], ["\u2014"], ["\u2212"], [""], ["   "], [undefined]])(
+		"reads %j as no custom price (a placeholder or nothing)",
+		(raw) => {
+			expect(parseCustomPriceValue(raw)).toBe("");
+		}
+	);
+
+	it.each([
+		["45.5", "45.5"],
+		[" 12 ", "12"],
+		["-5", "-5"],
+		["about 10 EUR", "about 10 EUR"],
+		["n/a", "n/a"],
+		["0", "0"],
+	])("keeps what was typed: %j stays %j", (raw, kept) => {
+		expect(parseCustomPriceValue(raw)).toBe(kept);
+	});
+});
+
+describe("parseDateAddedValue", () => {
+	const NOW = Date.UTC(2026, 10, 24, 12, 0, 0);
+	const local = (y: number, m: number, d: number, h = 0, mi = 0, sec = 0) => new Date(y, m - 1, d, h, mi, sec).getTime();
+
+	it.each([
+		["2026-05-27T23:59:57", local(2026, 5, 27, 23, 59, 57)],
+		["2026-05-27 23:59:57", local(2026, 5, 27, 23, 59, 57)],
+		["2026-05-27T23:59", local(2026, 5, 27, 23, 59)],
+		[" 2026-05-27T23:59:57 ", local(2026, 5, 27, 23, 59, 57)],
+		["2026-05-27T23:59:57Z", Date.UTC(2026, 4, 27, 23, 59, 57)],
+		["2026-05-27T23:59:57+02:00", Date.UTC(2026, 4, 27, 21, 59, 57)],
+		["2026-05-27T23:59:57.250", local(2026, 5, 27, 23, 59, 57) + 250],
+		["2026-05-27", Date.UTC(2026, 4, 27)],
+		["1993-01-01", Date.UTC(1993, 0, 1)],
+	])("reads %j", (raw, ms) => {
+		expect(parseDateAddedValue(raw, NOW)).toBe(ms);
+	});
+
+	it("caps a date later than now at now, and keeps one equal to it", () => {
+		expect(parseDateAddedValue("2099-01-01T00:00:00", NOW)).toBe(NOW);
+		expect(parseDateAddedValue("2026-11-24T14:00:00Z", NOW)).toBe(NOW);
+		expect(parseDateAddedValue("2026-11-24T12:00:00Z", NOW)).toBe(NOW);
+		expect(parseDateAddedValue("2026-11-24T11:59:59Z", NOW)).toBe(NOW - 1000);
+	});
+
+	it.each([[""], ["   "], [undefined], ["yesterday"], ["05/06/2026"], ["2026/05/27"], ["27-05-2026"], ["2026-13-01"], ["2026-00-10"], ["2026-05-32"], ["2026-05-27T25:00:00"], ["2026-05-27T10:61"], ["1992-12-31"], ["1980-01-01"], ["2026-05-27T"], ["2026-05"], ["1779919197"]])(
+		"reads %j as no date",
+		(raw) => {
+			expect(parseDateAddedValue(raw, NOW)).toBeUndefined();
+		}
+	);
 });
 
 describe("hasDistinctArtCrop", () => {

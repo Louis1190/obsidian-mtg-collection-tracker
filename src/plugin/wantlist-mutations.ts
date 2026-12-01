@@ -13,6 +13,8 @@ import {
 	genId,
 	ListIcon,
 } from "../core/data-model";
+import { finishToWant } from "../core/set-missing";
+import { slotOf } from "../core/set-progress";
 import type MTGCollectionPlugin from "../plugin";
 
 /* -------------------------------------------------------------------------- */
@@ -115,6 +117,31 @@ export function addCardToWantlist(this: MTGCollectionPlugin, card: ScryfallCard,
 	}
 }
 
+// The missing cards of a set sent to a wantlist, one copy each. A card the wantlist already asks for is left as it is (sending the same cards twice
+// must not double what is wanted): same set and collector number, whatever the finish, a foil twin ("123\u2605") included.
+export function addMissingCardsToWantlist(
+	this: MTGCollectionPlugin,
+	cards: readonly ScryfallCard[],
+	wantlistId: string
+): { added: number; alreadyThere: number } {
+	const result = { added: 0, alreadyThere: 0 };
+	if (!this.settings.wantlists.some((w) => w.id === wantlistId)) return result;
+	const keyOf = (set: string, number: string) => `${(set ?? "").toLowerCase()}/${slotOf(number ?? "")}`;
+	const wanted = new Set(
+		this.settings.wantlist.filter((c) => c.listId === wantlistId).map((c) => keyOf(c.setCode, c.collectorNumber))
+	);
+	for (const card of cards) {
+		const key = keyOf(card.set, card.collector_number);
+		if (wanted.has(key)) {
+			result.alreadyThere++;
+			continue;
+		}
+		wanted.add(key);
+		this.addCardToWantlist(card, wantlistId, { finish: finishToWant(card) });
+		result.added++;
+	}
+	return result;
+}
 
 export function changeWantlistCardCount(this: MTGCollectionPlugin, rowId: string, delta: number, onDone: () => void) {
 	const card = this.settings.wantlist.find((c) => c.id === rowId);

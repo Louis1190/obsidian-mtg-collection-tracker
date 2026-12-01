@@ -3,7 +3,7 @@ import type { ScryfallCard } from "../../api/scryfall";
 import type { Quad } from "../card-finder";
 import { cardCorners } from "../__tests__/scenes";
 import { idOf, type FingerprintDb } from "./database";
-import { CORNER_TIMEOUT_MS, readWithFingerprint, type FingerprintDeps } from "./scan-fingerprint";
+import { CORNER_TIMEOUT_MS, LOOK_POOL, readWithFingerprint, type FingerprintDeps } from "./scan-fingerprint";
 import { buildTestDb, renderCanvas, renderPhoto } from "./__tests__/fingerprint-scenes";
 
 const SEEDS = Array.from({ length: 150 }, (_, i) => i + 1);
@@ -214,6 +214,95 @@ describe("readWithFingerprint", { timeout: 60_000 }, () => {
 			const run = readWithFingerprint(photo, deps({ cornerCard: hanging, lookupIllustrations: async (ids) => (gone.abort(), [printing("only", ids[0])]) }), { cornerCheckScore: -1000, signal: gone.signal });
 			expect(await run).toBeNull();
 			expect(during?.aborted).toBe(true);
+		});
+	});
+
+	describe("the sets the search asks for", () => {
+		const il = () => illustrationOf(SEED);
+		const inSet = (id: string, set: string, illustration = il()): ScryfallCard => ({ ...printing(id, illustration), set }) as ScryfallCard;
+		const dsk = new Set(["dsk"]);
+		const shared = () => [inSet("other", "aaa"), inSet("mine", "dsk")];
+		const corner = (card: ScryfallCard | null) => vi.fn(async (_photo: unknown, _quad: unknown, _outer: boolean, _signal: AbortSignal) => card);
+		const ids = (t: { cards: ScryfallCard[] } | null) => t?.cards.map((c) => c.id);
+		// a bound nothing is above: the match is never "faint", so only the preference can ask for the corner
+		const STRONG = { cornerCheckScore: 1000 };
+
+		it("puts their printing first, with no corner reader to check it", async () => {
+			const tiles = await readWithFingerprint(photo, deps({ lookupIllustrations: async () => shared() }), { ...STRONG, preferredSets: dsk });
+			expect(ids(tiles)).toEqual(["mine", "other"]);
+			expect(tiles?.note).toMatch(/^DSK first, as in your search\. /);
+		});
+
+		it("reads the corner too, once the printings are known, when they are about to choose; the status says so", async () => {
+			const order: string[] = [];
+			const asked = vi.fn(async () => (order.push("corner"), null));
+			const status: string[] = [];
+			const tiles = await readWithFingerprint(photo, deps({ cornerCard: asked, lookupIllustrations: async () => (order.push("lookup"), shared()) }), {
+				...STRONG,
+				preferredSets: dsk,
+				onStatus: (t) => status.push(t),
+			});
+			expect(order).toEqual(["lookup", "corner"]);
+			expect(status[status.length - 1]).toBe("Checking the number printed on your card…");
+			expect(ids(tiles)).toEqual(["mine", "other"]); // the corner said nothing: the preference stands
+		});
+
+		it("does not read it when there is nothing to choose: no set asked for, only theirs, or none of theirs", async () => {
+			for (const [printings, preferred] of [
+				[shared(), new Set<string>()],
+				[shared(), undefined],
+				[[inSet("a", "dsk"), inSet("b", "dsk")], dsk],
+				[[inSet("a", "aaa"), inSet("b", "bbb")], dsk],
+			] as const) {
+				const asked = corner(null);
+				await readWithFingerprint(photo, deps({ cornerCard: asked, lookupIllustrations: async () => [...printings] }), { ...STRONG, preferredSets: preferred });
+				expect(asked).not.toHaveBeenCalled();
+			}
+		});
+
+		it("does not read it when every printing it chooses between is too old to print a set code", async () => {
+			const old = shared().map((c) => ({ ...c, released_at: "1999-02-15", frame: "1997" }) as ScryfallCard);
+			const asked = corner(null);
+			const tiles = await readWithFingerprint(photo, deps({ cornerCard: asked, lookupIllustrations: async () => old }), { ...STRONG, preferredSets: dsk });
+			expect(asked).not.toHaveBeenCalled();
+			expect(ids(tiles)).toEqual(["mine", "other"]);
+		});
+
+		it("puts first the edition of the same picture that the card's corner names", async () => {
+			const tiles = await readWithFingerprint(photo, deps({ cornerCard: corner(inSet("other", "aaa")), lookupIllustrations: async () => shared() }), { ...STRONG, preferredSets: dsk });
+			expect(ids(tiles)).toEqual(["other", "mine"]);
+			expect(tiles?.note).toMatch(/^Matched by the number printed on your card \(AAA other\), and the picture agrees\./);
+		});
+
+		it("leaves aside a corner that names another picture, when it was only read to check the preference", async () => {
+			const stranger = inSet("stranger", "aaa", "another-picture");
+			const tiles = await readWithFingerprint(photo, deps({ cornerCard: corner(stranger), lookupIllustrations: async () => shared() }), { ...STRONG, preferredSets: dsk });
+			expect(ids(tiles)).toEqual(["mine", "other"]);
+			expect(tiles?.note).toMatch(/^DSK first, as in your search/);
+		});
+
+		it("on a faint match asks once, at once, and still shows what the corner names first, another picture or not", async () => {
+			const stranger = inSet("stranger", "aaa", "another-picture");
+			const asked = corner(stranger);
+			const tiles = await readWithFingerprint(photo, deps({ cornerCard: asked, lookupIllustrations: async () => shared() }), { cornerCheckScore: -1000, preferredSets: dsk });
+			expect(asked).toHaveBeenCalledTimes(1);
+			expect(ids(tiles)).toEqual(["stranger", "mine", "other"]);
+		});
+
+		it("keeps the preference when the check fails or is too slow", async () => {
+			for (const cornerCardDep of [vi.fn(() => Promise.reject(new Error("engine"))), vi.fn(() => new Promise<ScryfallCard | null>(() => undefined))]) {
+				const tiles = await readWithFingerprint(photo, deps({ cornerCard: cornerCardDep, lookupIllustrations: async () => shared() }), { ...STRONG, preferredSets: dsk, cornerTimeoutMs: 20 });
+				expect(ids(tiles)).toEqual(["mine", "other"]);
+			}
+		});
+
+		it("looks at their pictures wherever Scryfall put them, beyond the number looked at", async () => {
+			const many = Array.from({ length: LOOK_POOL + 5 }, (_, i) => inSet(`p${i}`, "aaa"));
+			const looked: string[] = [];
+			const d = deps({ lookupIllustrations: async () => [...many, inSet("mine", "dsk")], cardPixels: async (c) => (looked.push(c.id), null) });
+			await readWithFingerprint(photo, d, { ...STRONG, preferredSets: dsk });
+			expect(looked).toContain("mine");
+			expect(looked.length).toBe(LOOK_POOL);
 		});
 	});
 });

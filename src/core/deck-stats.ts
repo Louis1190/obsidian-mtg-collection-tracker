@@ -1,5 +1,5 @@
-import { DeckCard, getDeckCardCategory } from "./data-model";
-import { COLOR_NAMES, GROUP_LABEL_HEX, MAIN_TYPES, RARITY_ORDER, isLand, primaryType } from "./card-sorting";
+import { DeckCard, getDeckCardCategory, isDeckCardOwned } from "./data-model";
+import { COLOR_NAMES, GROUP_LABEL_HEX, MAIN_TYPES, RARITY_ORDER, goesWithTokens, isLand, primaryType } from "./card-sorting";
 
 /* -------------------------------------------------------------------------- */
 /* Deck stats (2026-09-02) — "Stats" view of My Decks (mana */
@@ -15,8 +15,12 @@ import { COLOR_NAMES, GROUP_LABEL_HEX, MAIN_TYPES, RARITY_ORDER, isLand, primary
 // became a Function, not a category (see isDeckCommander) — a Commander
 // card is already, structurally, categorized "mainboard" like any other
 // card of the main deck.
+//
+// Nor the tokens and the like (goesWithTokens, the last block of the open deck):
+// they are no part of a deck, so they weigh on no chart and don't help it reach
+// its minimum size.
 export function cardsInDeckStatsScope(cards: DeckCard[]): DeckCard[] {
-	return cards.filter((c) => getDeckCardCategory(c) === "mainboard");
+	return cards.filter((c) => getDeckCardCategory(c) === "mainboard" && !goesWithTokens(c));
 }
 
 export interface ManaCurveBucket {
@@ -77,8 +81,8 @@ function colorPieLabel(card: { colors: string[]; typeLine: string }): string {
 
 // Interface deliberately narrower than DeckCard — computeColorBreakdown only
 // reads these 3 fields, just as present on CollectionCard/WantlistCard
-// (core/types.ts). Widened on 2026-09-23: Home (home-render.ts, "By Color"
-// block) reuses this same function over the whole collection rather than
+// (core/card-model.ts). Widened on 2026-09-23: Home (home-render.ts, today its
+// "Breakdown" block) reuses this same function over the whole collection rather than
 // duplicating a copy scoped to DeckCard — DeckCard still satisfies it with
 // no change at its own call sites (deck-stats-modal.ts).
 export interface ColorBreakdownCard {
@@ -87,11 +91,14 @@ export interface ColorBreakdownCard {
 	count: number;
 }
 
-export function computeColorBreakdown(cards: ColorBreakdownCard[]): ColorSlice[] {
+// `weightOf` is what a card counts for: its copies by default, its value on Home's "Value" switch
+// (core/breakdowns.ts). A card that weighs nothing (or not a number) leaves no trace in a slice.
+export function computeColorBreakdown<T extends ColorBreakdownCard>(cards: T[], weightOf: (card: T) => number = (c) => c.count): ColorSlice[] {
 	const counts = new Map<string, number>();
 	cards.forEach((c) => {
 		const label = colorPieLabel(c);
-		counts.set(label, (counts.get(label) ?? 0) + c.count);
+		const weight = weightOf(c);
+		if (Number.isFinite(weight) && weight > 0) counts.set(label, (counts.get(label) ?? 0) + weight);
 	});
 	return COLOR_SLICE_ORDER.filter((label) => (counts.get(label) ?? 0) > 0).map((label) => ({
 		label,
@@ -127,6 +134,35 @@ export function computeTypeBreakdown(cards: DeckCard[]): TypeSlice[] {
 // weighting as the 3 functions above.
 export function totalStatsCardCount(cards: DeckCard[]): number {
 	return cards.reduce((s, c) => s + c.count, 0);
+}
+
+// Owned against wanted (2026-11-23): `owned` is a flag of the deck ROW (absent or true = a real copy is
+// held, false = the "Wanted" ribbon of the deck views), so a row counts for all its copies. The colours
+// are the ones the ribbon already has (amber) and a green for what is held.
+export const OWNERSHIP_COLORS = { owned: "#66bb6a", wanted: "#ffb74d" } as const;
+
+export function computeOwnershipBreakdown(cards: DeckCard[]): ColorSlice[] {
+	let owned = 0;
+	let wanted = 0;
+	cards.forEach((c) => {
+		if (isDeckCardOwned(c)) owned += c.count;
+		else wanted += c.count;
+	});
+	return [
+		{ label: "Owned", count: owned, color: OWNERSHIP_COLORS.owned },
+		{ label: "Wanted", count: wanted, color: OWNERSHIP_COLORS.wanted },
+	].filter((s) => s.count > 0);
+}
+
+// The share shown in the middle of the ring, in whole percent. It never reads 100 while one card is still
+// wanted (99.6 % rounds up to 100, which would say "done" for a deck that is not), and never 0 while one is held.
+export function ownedPercent(cards: DeckCard[]): number {
+	const total = totalStatsCardCount(cards);
+	if (total === 0) return 0;
+	const wanted = cards.reduce((s, c) => (isDeckCardOwned(c) ? s : s + c.count), 0);
+	if (wanted === 0) return 100;
+	const share = Math.round(((total - wanted) / total) * 100);
+	return total - wanted > 0 ? Math.min(99, Math.max(1, share)) : 0;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -176,11 +212,12 @@ export interface RarityBreakdownCard {
 // "RaritySlice" type): same exact shape ({label, color, count}), so
 // renderColorPieChart (deck-stats-fx.ts) is reused as is, without a redundant
 // second pie-chart drawer.
-export function computeRarityBreakdown(cards: RarityBreakdownCard[]): ColorSlice[] {
+export function computeRarityBreakdown<T extends RarityBreakdownCard>(cards: T[], weightOf: (card: T) => number = (c) => c.count): ColorSlice[] {
 	const counts = new Map<string, number>();
 	cards.forEach((c) => {
 		const key = (c.rarity || "common").toLowerCase();
-		counts.set(key, (counts.get(key) ?? 0) + c.count);
+		const weight = weightOf(c);
+		if (Number.isFinite(weight) && weight > 0) counts.set(key, (counts.get(key) ?? 0) + weight);
 	});
 	return Array.from(counts.entries())
 		.sort((a, b) => (RARITY_ORDER[a[0]] ?? 0) - (RARITY_ORDER[b[0]] ?? 0))
@@ -211,7 +248,7 @@ export interface DeckSizeStatus {
 }
 
 // Counts the mainboard SCOPE (cardsInDeckStatsScope, earlier in this file
-// — excludes sideboard/maybeboard) against deckMinimumSize(format) above —
+// — excludes sideboard/maybeboard and the tokens) against deckMinimumSize(format) above —
 // same count weighting as the rest of this file.
 export function getDeckSizeStatus(deck: { format?: string; cards: DeckCard[] }): DeckSizeStatus {
 	const mainboardCount = totalStatsCardCount(cardsInDeckStatsScope(deck.cards));

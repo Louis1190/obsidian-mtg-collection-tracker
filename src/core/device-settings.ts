@@ -39,6 +39,11 @@ export const DEVICE_LOCAL_KEYS: ReadonlySet<string> = new Set([
 	"wantlistSortReverse",
 	"wantlistGroupReverse",
 	"wantlistViewMode",
+	// … the missing cards of a linked list
+	"missingGroupBy",
+	"missingSortBy",
+	"missingSortReverse",
+	"missingGroupReverse",
 	// Sort of the galleries (grids of lists / decks / wantlists)
 	"listGridSortBy",
 	"listGridSortReverse",

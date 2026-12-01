@@ -22,6 +22,7 @@ import {
 	chipTokenToScryfallClause,
 	buildScryfallQueryFromChips,
 	extractExactLookupHints,
+	requestedSetCodes,
 	cardMatchesTokens,
 	recognizeKeywordToken,
 	SearchableCard,
@@ -1264,5 +1265,16 @@ describe("searching by the name printed on a copy", () => {
 		// a card with no printed name is not affected
 		const plain = makeSearchableCard({ name: "Sol Ring" });
 		expect(cardMatchesTokens(plain, ["pierre"], "", undefined, undefined, undefined, printedNameOf)).toBe(false);
+	});
+});
+
+describe("requestedSetCodes: the sets the add search bar asks for", () => {
+	it("is the codes of the positive set: chips, in lower case, once each", () => {
+		expect(requestedSetCodes(["set:dsk", "red", "Set:ULG", "set:dsk"])).toEqual(["dsk", "ulg"]);
+	});
+
+	it("leaves out an excluded set, an empty chip and every other chip", () => {
+		expect(requestedSetCodes(["-set:2x2", "set:", "offset:abc", "#139", "t:land", "forest"])).toEqual([]);
+		expect(requestedSetCodes([])).toEqual([]);
 	});
 });

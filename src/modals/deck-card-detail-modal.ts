@@ -37,7 +37,9 @@ import {
 	arrangePanelForArt,
 	renderArtCredit,
 } from "../ui/card-detail-fx";
+import { applyCardWindowLayout, watchCardWindowLayout } from "../ui/card-window-layout";
 import {
+	artworkUrl,
 	isAlphaSet,
 	CONDITIONS,
 	getCondition,
@@ -92,6 +94,7 @@ export class DeckCardDetailModal extends Modal {
 	private navCards: DeckCard[];
 	private navAnimating = false;
 	private bg = new BackgroundCrossfader();
+	private stopWatchingLayout: (() => void) | null = null;
 	// See CardDetailModal.copiesActiveTileMetaEl — same fix, same reason
 	// (2026-09-08: this window now also has a "Copies in Lists" block, see
 	// renderCopiesInListsBox further down).
@@ -155,6 +158,11 @@ export class DeckCardDetailModal extends Modal {
 		// Opening fade + zoom, shared by all of the plugin's modals — see
 		// modal-animation.ts.
 		applyModalOpenAnimation(this);
+		// A tablet turned while the window is open takes the other layout; the backdrop is of another kind in each (card-window-layout.ts).
+		this.stopWatchingLayout = watchCardWindowLayout(this.modalEl, () => {
+			this.bg.clear();
+			this.draw();
+		});
 		// A printed name that arrives while the window is open (a language just chosen whose name was not known yet).
 		this.stopWatchingNames = this.plugin.onPrintedNamesLearned(() => this.refreshNavName());
 		this.draw();
@@ -196,6 +204,8 @@ export class DeckCardDetailModal extends Modal {
 
 	draw() {
 		const { contentEl } = this;
+		// Full screen or floating, for the stylesheet (card-window-layout.ts).
+		applyCardWindowLayout(this.modalEl);
 		// We preserve the background layer (see BackgroundCrossfader): only a
 		// selective clearing (not contentEl.empty()) allows the cross-fade between
 		// two illustrations during previous/next navigation.
@@ -210,7 +220,7 @@ export class DeckCardDetailModal extends Modal {
 
 		// Blurred background: the artwork alone (art crop), not the whole card.
 		if (this.card.artCropUrl) {
-			this.bg.update(contentEl, this.card.artCropUrl);
+			this.bg.update(contentEl, artworkUrl(this.card));
 		} else {
 			this.bg.clear();
 		}
@@ -433,9 +443,9 @@ export class DeckCardDetailModal extends Modal {
 		const tilt = imageWrap.createDiv({ cls: "mtg-card-detail-tilt" });
 		const bannerImg = tilt.createEl("img", {
 			cls: "mtg-card-detail-image",
-			attr: { src: artMode ? this.card.artCropUrl : this.plugin.cardDisplayImage(this.card) },
+			attr: { src: artMode ? artworkUrl(this.card) : this.plugin.cardDisplayImage(this.card) },
 		});
-		if (artMode) holdPreviousBanner(contentEl, tilt, bannerImg, this.card.artCropUrl);
+		if (artMode) holdPreviousBanner(contentEl, tilt, bannerImg, artworkUrl(this.card));
 		// Foil/holo color layers — see CardDetailModal for the full reasoning,
 		// identical here since DeckCard carries a finish (harmonization
 		// 2026-08-25).
@@ -1108,6 +1118,7 @@ export class DeckCardDetailModal extends Modal {
 	}
 
 	onClose() {
+		this.stopWatchingLayout?.();
 		this.stopWatchingNames?.();
 		if (this.textPrefetchTimeout != null) window.clearTimeout(this.textPrefetchTimeout);
 		this.contentEl.empty();
