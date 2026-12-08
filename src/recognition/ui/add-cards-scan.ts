@@ -13,6 +13,7 @@ import { fingerprintDeps, fingerprintEnabled, prepareFingerprint, releaseFingerp
 import { ScanQueue } from "./scan-queue";
 import { renderScanResultBlock } from "./scan-result-block";
 import { WebcamCaptureModal } from "./webcam-capture";
+import { formatCount } from "../../core/number-format";
 
 export class AddCardsScan implements AddCardsScanApi {
 	// The list of photos taken (made when the first one arrives), shown in place of the carousel while `view` is on. See scan-queue.ts and startCardScanFromFile.
@@ -175,7 +176,7 @@ export class AddCardsScan implements AddCardsScanApi {
 			this.showSearchView();
 			return;
 		}
-		els.switchBtn.setText(`Scanned cards (${queue.size})${queue.busy ? " …" : ""}`);
+		els.switchBtn.setText(`Scanned cards (${formatCount(queue.size)})${queue.busy ? " …" : ""}`);
 		els.switchRow.toggleClass("mtg-hidden", this.view || queue.size === 0);
 	}
 }

@@ -1050,7 +1050,7 @@
 /* Flat buttons need the class doubled: Obsidian's own `button:not(.clickable-icon)` (0,1,1) beats a lone class (see "Bulk-actions bars" in CLAUDE.md). */
 .mtg-scan-switch .mtg-scan-switch-btn.mtg-scan-switch-btn {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 	box-shadow: none;
 	border-radius: 999px;
 	padding: 0.25em 0.9em;
@@ -1169,7 +1169,7 @@
 	width: 1.9em;
 	height: 1.9em;
 	padding: 0;
-	border-radius: 6px;
+	border-radius: 999px;
 	font-size: 1.1em;
 	line-height: 1;
 }
@@ -1465,7 +1465,7 @@
 .mtg-search-suggested-filter-btn.is-active {
 	background: var(--mtg-accent, var(--interactive-accent));
 	border-color: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 /* Saved custom filter ("Save filter" square button in the chip bar, see
@@ -1735,7 +1735,7 @@
 }
 
 /* The cross's icon is always white, so on a dark page the disc has to be lighter than the page, not darker: a translucent black disc is invisible on black. */
-.theme-dark.is-phone .modal:is(.mtg-search-modal-fixed-height, .mtg-change-printing-modal) > .mtg-card-detail-close-btn {
+.is-phone .mtg-scheme-dark .modal:is(.mtg-search-modal-fixed-height, .mtg-change-printing-modal) > .mtg-card-detail-close-btn {
 	background: color-mix(in srgb, #fff 18%, transparent);
 }
 
@@ -2012,7 +2012,7 @@
 
 .is-phone .modal:is(.mtg-search-modal-fixed-height, .mtg-change-printing-modal) .mtg-search-results-block button.mtg-result-card-add-btn:not(:disabled) {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 	box-shadow: none;
 }
 
@@ -2278,7 +2278,7 @@
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	border-radius: 10px;
+	border-radius: 999px;
 	background: var(--background-secondary);
 	color: var(--text-normal);
 	cursor: pointer;
@@ -2286,7 +2286,7 @@
 
 .mtg-search-carousel-arrow:hover {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 /* Nothing left to scroll in this direction (setupResultsCarousel toggles
@@ -2574,14 +2574,14 @@
 	font-weight: 700;
 	font-size: 0.8em;
 	padding: 0 1.4em;
-	border-radius: 6px;
+	border-radius: 999px;
 	cursor: pointer;
 	transition: background 0.1s ease, color 0.1s ease;
 }
 
 .mtg-result-card-add-btn:hover {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 /* A bit more compact than the horizontal stepper of the detail panel
@@ -2923,7 +2923,11 @@
 	height: 34px;
 	border-radius: 50%;
 	background: rgba(0, 0, 0, 0.15);
-	color: var(--text-on-accent);
+	color: #fff;
+}
+
+.mtg-copy-card-gallery-tile-inbox .mtg-copy-card-gallery-pictogram {
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 .mtg-copy-card-gallery-pictogram svg {
@@ -2972,7 +2976,7 @@
    .mtg-set-tile-inbox for the main grid. */
 .mtg-copy-card-gallery-tile-inbox .mtg-copy-card-gallery-name,
 .mtg-copy-card-gallery-tile-inbox .mtg-copy-card-gallery-meta {
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 	text-shadow: none;
 }
 
@@ -2981,7 +2985,7 @@
    as name/meta just above: an already accent-colored background would
    contrast poorly with text itself accent-colored). */
 .mtg-copy-card-gallery-value {
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 	font-weight: 600;
 	font-size: 0.8em;
 }
@@ -3507,7 +3511,7 @@
 
 .mtg-set-tile-select-indicator.is-selected {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 .mtg-tile-menu-btn {
@@ -3554,7 +3558,7 @@
 
 .mtg-tile-menu-btn-large.is-active {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 /* In the rows that carry a main action (select, settings, deck stats next to "+ Add cards"; a gallery's select button next to "+ New list", in the header on a phone and in the search row elsewhere) the icon buttons take the main action's height. */
@@ -3683,7 +3687,7 @@
 	opacity: 0.75;
 }
 
-.theme-dark .mtg-set-field-symbol img {
+.mtg-scheme-dark .mtg-set-field-symbol img {
 	filter: invert(1);
 }
 
@@ -4073,7 +4077,7 @@
 	height: var(--mtg-ctl-xl);
 }
 
-.theme-dark.is-phone .modal.mtg-missing-modal > .mtg-card-detail-close-btn {
+.is-phone .mtg-scheme-dark .modal.mtg-missing-modal > .mtg-card-detail-close-btn {
 	background: color-mix(in srgb, #fff 18%, transparent);
 }
 
@@ -4345,7 +4349,7 @@
 .mtg-set-tile-inbox .mtg-set-tile-name,
 .mtg-set-tile-inbox .mtg-set-tile-meta,
 .mtg-set-tile-inbox .mtg-set-tile-value {
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 	text-shadow: none;
 }
 
@@ -4360,7 +4364,8 @@
    drop shadow (designed for a photo) is removed, useless on a flat
    background. */
 .mtg-set-tile-all-cards {
-	background: #2b2b2f;
+	/* A fixed dark tile with white text in every scheme. A colour theme gives it its own dark tone (--mtg-pinned-tile-bg); without one it is this grey. */
+	background: var(--mtg-pinned-tile-bg, #2b2b2f);
 }
 
 .mtg-set-tile-all-cards .mtg-set-tile-name,
@@ -4373,13 +4378,31 @@
    just above (explicitly requested, screenshot in support) — same fixed
    dark gray, same absence of drop shadow, reused identically. */
 .mtg-set-tile-all-wanted {
-	background: #2b2b2f;
+	background: var(--mtg-pinned-tile-bg, #2b2b2f);
 }
 
 .mtg-set-tile-all-wanted .mtg-set-tile-name,
 .mtg-set-tile-all-wanted .mtg-set-tile-meta,
 .mtg-set-tile-all-wanted .mtg-set-tile-value {
 	text-shadow: none;
+}
+
+/* The price on the two pinned tiles sits on a dark tile in every scheme. A colour theme gives it a light accent (--mtg-accent-on-dark): in a
+   light variant the usual accent text is a DARK tone, made for a light page, and would be unreadable here. Without a theme: the usual accent. */
+.mtg-set-tile-all-cards .mtg-set-tile-value,
+.mtg-set-tile-all-wanted .mtg-set-tile-value {
+	color: var(--mtg-accent-on-dark, var(--text-accent));
+}
+
+/* The same trap for the price on a tile with a PICTURE (a list, a deck, a wantlist with a cover): its text sits at the bottom, under a scrim that is
+   85% black, so it is dark whatever the scheme, while the usual accent text of a LIGHT scheme is a dark tone, made for a light page. Light scheme
+   only (the dark one is unchanged on purpose): the theme's light accent, or, without a theme, 40% of the usual accent and 60% white (whatever accent
+   a person picked, even black, that still keeps 4.5:1 on the scrim; __tests__/color-scheme-palette.test.ts works the worst case out). The pinned
+   tiles ride along, for the same reason, when no theme gives them their accent. */
+.mtg-scheme-light .mtg-set-tile-bg ~ .mtg-set-tile-content .mtg-set-tile-value,
+.mtg-scheme-light .mtg-set-tile-all-cards .mtg-set-tile-value,
+.mtg-scheme-light .mtg-set-tile-all-wanted .mtg-set-tile-value {
+	color: var(--mtg-accent-on-dark, color-mix(in srgb, var(--text-accent) 40%, #fff));
 }
 
 /* Horizontal layout of the 2 pinned tiles (Inbox/"All Cards"): pictogram in
@@ -4437,7 +4460,7 @@
    above), so neither needs a drop shadow (designed for an image in the
    background, never used here). */
 .mtg-set-tile-inbox .mtg-set-tile-pictogram-circle {
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 .mtg-set-tile-all-cards .mtg-set-tile-pictogram-circle {
@@ -4498,7 +4521,7 @@ body {
    see .mtg-modal-danger-btn higher up. */
 .mtg-search-add-btn.mtg-search-add-btn.mtg-search-add-btn {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
@@ -4516,6 +4539,17 @@ body {
 	display: flex;
 	gap: 0.5em;
 	margin-bottom: 1.5em;
+}
+
+/* The Delete / Clear confirmation of the four settings windows: "Yes, …" and "No, cancel" are the same size, half the
+   width each; only the color tells them apart. */
+.mtg-svg-btn-row.mtg-confirm-row > button {
+	flex: 1 1 0;
+	height: var(--mtg-ctl-xl);
+}
+
+.mtg-confirm-row > .mtg-confirm-danger {
+	color: var(--text-error);
 }
 
 /* ListActionsModal ("List settings"): the "Save" button (rename) lives at
@@ -4636,7 +4670,7 @@ body {
    .mtg-modal-danger-btn higher up). */
 .mtg-btn-with-icon.is-active.is-active {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 /* margin-left:auto pushes the cross to the right edge of the button
@@ -4996,7 +5030,7 @@ body {
 	justify-content: center;
 	padding: 0.8em 0.95em;
 	border-radius: 999px;
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 /* .mtg-nav-icon (base, higher up in this file) is 18px everywhere — taken as is on desktop/tablet
@@ -5019,7 +5053,7 @@ body {
 
 .mtg-nav-item.is-active {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 	font-weight: 600;
 }
 
@@ -5047,7 +5081,7 @@ body {
 	top: 0;
 	left: 0;
 	border-radius: 999px;
-	background: color-mix(in srgb, var(--text-on-accent) 24%, transparent);
+	background: color-mix(in srgb, var(--mtg-on-accent, var(--text-on-accent)) 24%, transparent);
 	pointer-events: none;
 	transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), width 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -5397,7 +5431,7 @@ body.is-phone.is-floating-nav:not(.mtg-hide-obsidian-bars) .workspace-leaf-conte
 }
 
 /* The light theme's green is too pale for small text on white (contrast 2.6): darkened. Over a cover, the rules below win. */
-.theme-light .mtg-price-trend.is-up {
+.mtg-scheme-light .mtg-price-trend.is-up {
 	color: color-mix(in srgb, var(--text-success) 70%, #000);
 }
 
@@ -5558,12 +5592,12 @@ body.is-phone {
 /* Light theme: the title and its stats are drawn over the blurred artwork AND the dark scrim above, whatever the theme (black 0.5), but took the light theme's own text colours (black, and a mid grey that all but disappeared:
    measured rgb(92, 92, 92) on the scrim, 2026-11-21). With a cover (`.has-cover`, set where the scrim is created) they are white, with a faint shadow for a bright artwork. The dark theme already reads white-ish and is untouched; a
    banner without a cover has no scrim and keeps the theme's colours. */
-.theme-light .mtg-detail-header-banner.has-cover .mtg-detail-title {
+.mtg-scheme-light .mtg-detail-header-banner.has-cover .mtg-detail-title {
 	color: #fff;
 	text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
 }
 
-.theme-light .mtg-detail-header-banner.has-cover .mtg-detail-title-stats {
+.mtg-scheme-light .mtg-detail-header-banner.has-cover .mtg-detail-title-stats {
 	color: rgba(255, 255, 255, 0.85);
 	text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
 }
@@ -6692,7 +6726,7 @@ body.is-phone {
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	color: #fff;
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 .mtg-wantlist-heart-badge svg {
@@ -6721,7 +6755,7 @@ body.is-phone {
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	color: #fff;
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 .mtg-thumb-commander-badge svg {
@@ -6801,7 +6835,7 @@ body.is-phone {
 	opacity: 0.9;
 	display: inline-flex;
 	align-items: center;
-	border-radius: 4px;
+	border-radius: 999px;
 	padding: 0.1em 0.2em;
 }
 
@@ -6968,6 +7002,7 @@ body.is-phone {
 	align-items: center;
 	justify-content: center;
 	padding: 0.05em;
+	border-radius: 999px;
 }
 
 .mtg-stepper-btn:hover {
@@ -7363,6 +7398,28 @@ body.is-phone {
 	--mtg-card-w: 80%;
 }
 
+/* A computer window (or a wide tablet's) that is wide and not very tall: 80% of the column made the card taller than the room
+   under the name, and its bottom was cut off. The card is then also bounded by the HEIGHT of the layout (100cqh = its height
+   without its padding), less what is above the card in the column: the icon row and its margin (--mtg-ctl-xl + 0.5em) and the
+   16px top padding of the viewport (--mtg-card-v-pad). So the card ends as far from the bottom of the window as the layout's
+   padding (2em). A card with two names may get a button under it: 2em more is kept for it (ui/card-window-layout.ts).
+   Never under 150px, the width of the three icon buttons.
+   Not in the full-screen layout, nor in the single column of 560px and less, where the layout scrolls. */
+@media (min-width: 561px) {
+	.mtg-card-detail-modal-frame:not(.mtg-card-full-screen) .mtg-card-detail-layout {
+		container-type: size;
+	}
+
+	.mtg-card-detail-modal-frame:not(.mtg-card-full-screen) .mtg-card-detail-image-column {
+		--mtg-card-room: calc(100cqh - var(--mtg-ctl-xl) - 0.5em - 16px);
+		--mtg-card-w: min(80%, max(150px, calc(var(--mtg-card-room) * 488 / 680)));
+	}
+
+	.mtg-card-detail-modal-frame:not(.mtg-card-full-screen) .mtg-card-detail-image-column.mtg-card-detail-image-column-two-names {
+		--mtg-card-room: calc(100cqh - var(--mtg-ctl-xl) - 2.5em - 16px);
+	}
+}
+
 /* "Viewport" that hosts the Cover Flow-style animation (see animateCardNav
    in main.ts): it is IT that carries overflow:hidden/perspective — over the
    WHOLE width of the column (not only the narrower one of the card) — so
@@ -7518,6 +7575,8 @@ body.is-phone {
    choosing in either one updates both) — see applyCondition/applyLanguage
    in CardDetailModal. */
 .mtg-card-detail-image-icons {
+	/* The price alert panel hangs from the row (the art mode's rule makes it absolute, which serves too). */
+	position: relative;
 	display: flex;
 	justify-content: flex-end;
 	gap: 0.4em;
@@ -8511,21 +8570,21 @@ body.is-phone {
 	border-color: transparent;
 }
 
-.theme-dark .mtg-card-detail-art-mode .mtg-card-detail-box,
-.theme-dark .mtg-card-detail-art-mode .mtg-card-detail-customprice-box:hover {
+.mtg-scheme-dark .mtg-card-detail-art-mode .mtg-card-detail-box,
+.mtg-scheme-dark .mtg-card-detail-art-mode .mtg-card-detail-customprice-box:hover {
 	background: color-mix(in srgb, #000 40%, transparent);
 }
 
-.theme-dark .mtg-card-detail-art-mode .mtg-card-detail-box:hover {
+.mtg-scheme-dark .mtg-card-detail-art-mode .mtg-card-detail-box:hover {
 	background: color-mix(in srgb, #000 30%, transparent);
 }
 
-.theme-dark .mtg-card-detail-art-mode .mtg-card-detail-nav-header .mtg-tile-menu-btn-large {
+.mtg-scheme-dark .mtg-card-detail-art-mode .mtg-card-detail-nav-header .mtg-tile-menu-btn-large {
 	background: rgba(0, 0, 0, 0.45);
 }
 
-.theme-dark .mtg-card-detail-art-mode .mtg-card-detail-close-btn,
-.theme-dark .mtg-card-detail-art-mode .mtg-card-detail-image-icon-btn {
+.mtg-scheme-dark .mtg-card-detail-art-mode .mtg-card-detail-close-btn,
+.mtg-scheme-dark .mtg-card-detail-art-mode .mtg-card-detail-image-icon-btn {
 	background: rgba(0, 0, 0, 0.62);
 }
 
@@ -9030,7 +9089,7 @@ body.is-phone {
 
 .mtg-stepper-horizontal .mtg-stepper-btn:hover {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 .mtg-stepper-horizontal .mtg-stepper-btn.is-disabled {
@@ -9084,6 +9143,110 @@ body.is-phone {
 
 .mtg-card-detail-customprice-input::placeholder {
 	font-weight: 400;
+	color: var(--text-muted);
+}
+
+/* The price alert bell (ui/price-alert-bell.ts): filled, in the accent color, while a target is set. */
+.mtg-price-alert-bell.is-active {
+	color: var(--mtg-accent, var(--interactive-accent));
+}
+
+.mtg-price-alert-bell.is-active svg {
+	fill: currentColor;
+}
+
+/* Its panel: under the row of buttons, never wider than it, over the picture. */
+.mtg-price-alert-pop {
+	position: absolute;
+	z-index: 4;
+	top: calc(100% + 0.3em);
+	right: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 0.45em;
+	box-sizing: border-box;
+	width: min(15em, 100%);
+	padding: 0.7em;
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 8px;
+	box-shadow: var(--shadow-s);
+	line-height: var(--line-height-tight);
+	text-align: center;
+}
+
+/* A phone's window stacks the buttons over the artwork: the panel opens beside the bell. */
+.mtg-card-detail-art-mode .mtg-price-alert-pop {
+	top: var(--mtg-alert-pop-top, 0px);
+	right: auto;
+	left: calc(100% + 0.5em);
+	width: 14em;
+}
+
+/* Over the card name, which comes after the stack and has the same z-index. */
+.mtg-card-detail-art-mode .mtg-card-detail-image-icons.is-alert-open {
+	z-index: 4;
+}
+
+/* The wantlist's stack starts under the heart badge, a little higher than the close button ends. */
+.mtg-card-detail-art-mode .mtg-card-detail-image-icons-below-badge .mtg-price-alert-pop {
+	top: 0.5em;
+}
+
+/* A framed field here: there is no box around it to say that it can be typed in. */
+.mtg-price-alert-pop .mtg-price-alert-input {
+	height: var(--mtg-ctl-l);
+	background: var(--background-modifier-form-field);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
+}
+
+/* Class repeated against Obsidian's own button rules on a phone and a tablet (height, side padding). */
+.mtg-price-alert-pop .mtg-price-alert-remove.mtg-price-alert-remove {
+	position: relative;
+	height: var(--mtg-ctl-s);
+	padding: 0 1em;
+	cursor: pointer;
+}
+
+.is-mobile .mtg-price-alert-pop .mtg-price-alert-remove::after {
+	content: "";
+	position: absolute;
+	inset: -6px 0;
+}
+
+.mtg-price-alert-note {
+	font-size: 0.72em;
+	color: var(--text-muted);
+	text-align: center;
+}
+
+.mtg-price-alert-note.is-reached {
+	color: var(--mtg-accent, var(--interactive-accent));
+	font-weight: 600;
+}
+
+/* The target on the total of a list or wantlist, in its settings window (modals/list-alert-field.ts). */
+.mtg-list-alert-line {
+	display: flex;
+	gap: 0.5em;
+	align-items: center;
+}
+
+.mtg-search-field .mtg-list-alert-input {
+	flex: 1;
+	min-width: 0;
+}
+
+.mtg-list-alert-field .mtg-price-alert-note {
+	text-align: left;
+}
+
+/* Home's "Price alerts": a list or wantlist has an icon where a card has its picture. */
+.mtg-home-alerts-list-thumb {
+	display: flex;
+	align-items: center;
+	justify-content: center;
 	color: var(--text-muted);
 }
 
@@ -9142,13 +9305,16 @@ body.is-phone {
 
 .mtg-finish-picker-menu .mtg-picker-item:hover {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 /* "List"/"Wantlist" box (row 3): current membership, clickable to move the
    card (CopyCardModal in "move" mode). */
 .mtg-card-detail-list-box {
 	flex: 1;
+	/* A flex item is never narrower than its content by default: a long name pushed the buttons sharing this row (a phone
+	   moves Copy and Grading here) off the screen instead of being cut by the "…" of the value below. */
+	min-width: 0;
 	flex-direction: column;
 	justify-content: center;
 	gap: 0.25em;
@@ -9213,7 +9379,7 @@ body.is-phone {
 
 .mtg-copies-in-lists-arrow:hover {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 .mtg-copies-in-lists-arrow.is-disabled {
@@ -9505,6 +9671,88 @@ body.is-phone {
 .mtg-legal-formats-legend-swatch.is-not-legal {
 	background: color-mix(in srgb, var(--background-modifier-hover) 60%, transparent);
 	border: 1px solid var(--background-modifier-border);
+}
+
+/* THE PANEL OF A TWO-COLUMN CARD WINDOW IN A NARROW COMPUTER WINDOW. The panel is half of the window: from 561px to about
+   1100px of window it is narrower than its rows, and their last boxes were out of view to the right. The rows are laid out
+   from the width of the PANEL (a container query). Not on the full-screen layouts (phones, narrow tablets), and not in the
+   one-column window of 560px or less: neither is a container here. Must stay after the rules of the boxes it overrides.
+   Widths: the row with the grading button needs 399px on one line, the one without 330px. */
+@media (min-width: 561px) {
+	.modal.mtg-card-detail-modal-frame:not(.mtg-card-full-screen) .mtg-card-detail-panel {
+		container-type: inline-size;
+		container-name: mtg-card-panel;
+	}
+}
+
+@container mtg-card-panel (max-width: 399.98px) {
+	/* What does not fit on a line goes to the next one. */
+	.mtg-card-detail-box-row {
+		flex-wrap: wrap;
+	}
+
+	/* Quantity and Finish over Copy and Grading. */
+	.mtg-card-detail-attr-row-with-grading > .mtg-card-detail-box {
+		flex: 1 1 40%;
+	}
+
+	/* The pairs (Condition and Language, Graded and Custom price, Board and Function) stay side by side only while both can
+	   be read: 9em holds the custom price's example. */
+	.mtg-card-detail-box-row:not(.mtg-card-detail-attr-row) > .mtg-card-detail-finish-box {
+		flex: 1 1 9em;
+	}
+}
+
+@container mtg-card-panel (max-width: 339.98px) {
+	/* The wantlist's Copy button, alone on its line. */
+	.mtg-card-detail-attr-row:not(.mtg-card-detail-attr-row-with-grading) > .mtg-card-detail-icon-box {
+		flex: 1 1 100%;
+	}
+}
+
+@container mtg-card-panel (max-width: 289.98px) {
+	.mtg-legal-formats-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	/* The set box: name, code and "View all versions" one under the other, beside the set symbol. With the code in a column
+	   of its own, nothing was left for the name. */
+	.mtg-card-detail-set-box {
+		grid-template-columns: auto minmax(0, 1fr);
+		grid-template-rows: auto auto auto;
+		padding: 0 0.5em;
+		gap: 0 0.4em;
+	}
+
+	.mtg-card-detail-set-box .mtg-card-detail-set-badge {
+		grid-row: 1 / 4;
+	}
+
+	.mtg-card-detail-set-box-code {
+		grid-column: 2;
+		grid-row: 2;
+		min-width: 0;
+		text-align: center;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	/* One line each: three rows are all the box's fixed height holds. */
+	.mtg-card-detail-set-box-versions {
+		grid-row: 3;
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+}
+
+@container mtg-card-panel (max-width: 269.98px) {
+	/* Too narrow for Quantity beside Finish: one each, then Copy and Grading side by side. */
+	.mtg-card-detail-attr-row > .mtg-card-detail-qty-box,
+	.mtg-card-detail-attr-row > .mtg-card-detail-finish-box {
+		flex: 1 1 100%;
+	}
 }
 
 /* "Store Prices" box (complements the Scryfall price with real "store"
@@ -10206,7 +10454,7 @@ body.is-phone {
 	align-items: center;
 	justify-content: center;
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 	cursor: pointer;
 	box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 	z-index: 25;
@@ -10398,7 +10646,7 @@ body.is-phone {
    the box of the detail panel, neither of which was requested here. */
 .mtg-bulk-picker-menu .mtg-picker-item:hover {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 /* Full-opacity icon (trash-2 / x) for Delete and Cancel — unlike the caret
@@ -10442,7 +10690,7 @@ body.is-phone {
 .mtg-deck-board-tabs {
 	display: flex;
 	align-items: stretch;
-	border-radius: 8px;
+	border-radius: 999px;
 	overflow: hidden;
 	margin-bottom: 0.75em;
 	width: 100%;
@@ -10494,7 +10742,7 @@ body.is-phone {
 
 .mtg-deck-board-tab.is-active {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 .mtg-deck-board-tab-label {
@@ -10537,6 +10785,22 @@ body.is-phone {
 
 .mtg-groupsort-cluster > :only-child {
 	border-radius: 8px;
+}
+
+.mtg-groupsort-cluster:not(.mtg-view-toggle) {
+	border-radius: 999px;
+}
+
+.mtg-groupsort-cluster:not(.mtg-view-toggle) > :first-child {
+	border-radius: 999px 0 0 999px;
+}
+
+.mtg-groupsort-cluster:not(.mtg-view-toggle) > :last-child {
+	border-radius: 0 999px 999px 0;
+}
+
+.mtg-groupsort-cluster:not(.mtg-view-toggle) > :only-child {
+	border-radius: 999px;
 }
 
 .mtg-groupsort-btn {
@@ -10727,6 +10991,19 @@ body.is-phone {
 	inset: -6px 0;
 }
 
+/* Home's price alerts: the cross of a row and its two answers (S). */
+.is-mobile .mtg-home-alerts-remove::after {
+	content: "";
+	position: absolute;
+	inset: -6px;
+}
+
+.is-mobile .mtg-home-alerts-confirm-btn::after {
+	content: "";
+	position: absolute;
+	inset: -6px 0;
+}
+
 /* The round close button of the small windows (S, 32px, in the corner of the window): +6px each way. Not in the card detail window nor in "Add cards" / "Change printing", which size it themselves. */
 .is-mobile .modal:not(.mtg-card-detail-modal-frame):not(.mtg-search-modal-fixed-height):not(.mtg-change-printing-modal) .mtg-card-detail-close-btn::after {
 	content: "";
@@ -10784,6 +11061,12 @@ body.is-phone {
 .is-phone .mtg-home-overview-row {
 	padding-top: 1em;
 	padding-bottom: 1em;
+}
+
+/* ...except the stat rows (value + counts, two lines, about 44px before any padding): the usual 0.3em is enough for them. */
+.is-phone .mtg-home-overview-row.mtg-home-overview-stat {
+	padding-top: 0.3em;
+	padding-bottom: 0.3em;
 }
 
 .is-phone .mtg-home-deck-alert-row {
@@ -10892,7 +11175,7 @@ body.is-phone {
 
 .mtg-numeric-builder-ops {
 	display: flex;
-	border-radius: 6px;
+	border-radius: 999px;
 	overflow: hidden;
 	border: 1px solid var(--background-modifier-border);
 }
@@ -10917,7 +11200,7 @@ body.is-phone {
 
 .mtg-numeric-builder-op-btn:hover {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 .mtg-numeric-builder-presets {
@@ -10947,11 +11230,11 @@ body.is-phone {
 
 .mtg-filter-suggestion-item.is-keyboard-highlighted {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 .mtg-filter-suggestion-item.is-keyboard-highlighted .mtg-filter-suggestion-category {
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 	opacity: 0.75;
 }
 
@@ -11007,7 +11290,7 @@ body.is-phone {
 }
 
 .mtg-filter-suggestion-item.is-keyboard-highlighted .mtg-filter-suggestion-count {
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 	opacity: 0.75;
 }
 
@@ -11298,6 +11581,7 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	color: var(--text-faint);
 	cursor: pointer;
 	padding: 0.2em;
+	border-radius: 999px;
 }
 
 .mtg-filter-syntax-btn:hover {
@@ -11310,25 +11594,6 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	height: var(--mtg-ctl-s);
 }
 
-/* "Save filter" button — icon only, square format (not a "pill" button like
-   the suggestions themselves nor a bare icon like mtg-filter-syntax-btn
-   just above) — explicitly requested, to the right of the chip bar
-   (mtg-filter-chip-row), not under the bar. 36px square, close to the real
-   height of mtg-filter-chip-row-inner (min-height: 38px) so as not to
-   visually stick out of the grayed box just to its left; align-items:
-   center on mtg-filter-chip-row (their common parent) absorbs the small
-   residual gap, a pixel-perfect alignment not being necessary here.
-   border-radius: 8px — same value as .mtg-card-detail-box (the generic
-   "box" of this plugin), not 999px (a pill makes no sense on a square
-   button) nor a radius too tight that would clash with the 10px of the
-   surrounding mtg-filter-chip-row. */
-/* explicit padding: 0 + box-sizing: border-box — reported still too small
-   despite a first enlargement of the icon: the native <button> keeps by
-   default the padding of the browser's UA style (never reset anywhere in
-   this file for buttons in general, see the comment at the very top of this
-   file about cursor:pointer, which doesn't touch the padding), which cut
-   down the room actually available for the icon inside the 36px square
-   despite the requested SVG size. */
 .mtg-search-save-filter-square-btn {
 	display: inline-flex;
 	align-items: center;
@@ -11338,7 +11603,7 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	height: 36px;
 	padding: 0;
 	box-sizing: border-box;
-	border-radius: 8px;
+	border-radius: 999px;
 	background: var(--background-secondary);
 	border: 1px solid var(--background-modifier-border);
 	color: var(--text-normal);
@@ -11476,7 +11741,7 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	flex-shrink: 0;
 	width: var(--mtg-ctl-s);
 	height: var(--mtg-ctl-s);
-	border-radius: 6px;
+	border-radius: 999px;
 	color: var(--text-faint);
 	cursor: pointer;
 }
@@ -12209,32 +12474,42 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 
 .mtg-home-block {
 	background: var(--background-secondary);
+	border: 1px solid color-mix(in srgb, var(--text-normal) 12%, transparent);
 	border-radius: 10px;
-	padding: 1em;
+	padding: calc(1em - 1px);
 	display: flex;
 	flex-direction: column;
-	gap: 0.8em;
+	gap: 0.7em;
 }
 
 .mtg-home-block-header {
 	display: flex;
 	align-items: center;
-	gap: 0.5em;
-	color: var(--text-muted);
+	gap: 0.65em;
+	color: var(--text-normal);
 	font-weight: 700;
-	font-size: 0.78em;
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
+	font-size: 1.05em;
 }
 
 .mtg-home-block-header-icon {
 	display: flex;
 	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	width: 2.5em;
+	height: 2.5em;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--text-normal) 12%, transparent);
+	color: var(--text-normal);
 }
 
 .mtg-home-block-header-icon svg {
-	width: 15px;
-	height: 15px;
+	width: 1.05em;
+	height: 1.05em;
+}
+
+.mtg-home-block-title {
+	font-size: 0.9em;
 }
 
 /* The Overview blocks' own primary action ("+ Add cards"/"+ New deck"/
@@ -12251,8 +12526,6 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 .mtg-home-block-header .mtg-home-block-action {
 	margin-left: auto;
 	flex: 0 0 auto;
-	text-transform: none;
-	letter-spacing: normal;
 }
 
 .mtg-home-section {
@@ -12262,9 +12535,15 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 }
 
 .mtg-home-section-title {
-	margin: 0;
-	font-size: 1em;
+	margin: 1.05em 0 0;
+	font-size: 1.2em;
 	font-weight: 700;
+	letter-spacing: -0.015em;
+	color: var(--text-normal);
+}
+
+.mtg-home-title + .mtg-home-section > .mtg-home-section-title {
+	margin-top: 0;
 }
 
 .is-tablet .mtg-home-section-wide-blocks {
@@ -12372,6 +12651,21 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	color: var(--text-normal);
 }
 
+.mtg-home-overview-value {
+	display: block;
+	font-size: 1.55em;
+	font-weight: 700;
+	line-height: 1.15;
+	letter-spacing: -0.01em;
+	color: var(--text-normal);
+	overflow-wrap: anywhere;
+}
+
+.mtg-home-overview-counts {
+	display: block;
+	margin-top: 0.15em;
+}
+
 /* GitHub sync status line (in the Backup block, only if enabled on this device). Same clickable line as the
    backup above (opens the settings), with a colored dot; the text goes from "discreet" to "normal" as soon
    as something is wrong, so that it gets read. The --color-* tokens are Obsidian's (green/orange/red),
@@ -12414,12 +12708,54 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 /* Obsidian's green and orange are pale on the light background of a block (measured contrast 2.4 and 2.7 for
    the dot, 3.9 for the red): darkened in light theme only, the dark one already measures 7 to 8. The text
    says the state anyway, the dot is only a marker. */
-.theme-light .mtg-home-sync-row.is-ok::before {
+.mtg-scheme-light .mtg-home-sync-row.is-ok::before {
 	background: color-mix(in srgb, var(--color-green) 70%, #000);
 }
 
-.theme-light .mtg-home-sync-row.is-warn::before {
+.mtg-scheme-light .mtg-home-sync-row.is-warn::before {
 	background: color-mix(in srgb, var(--color-orange) 70%, #000);
+}
+
+.mtg-home-block.mtg-home-block-accent {
+	--mtg-block-accent: var(--mtg-accent, var(--interactive-accent));
+	background: var(--mtg-block-accent);
+	border-color: color-mix(in srgb, var(--mtg-on-accent, var(--text-on-accent)) 14%, transparent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
+}
+
+.mtg-home-block-accent .mtg-home-block-header {
+	color: var(--mtg-on-accent, var(--text-on-accent));
+}
+
+.mtg-home-block-accent .mtg-home-block-header-icon {
+	background: color-mix(in srgb, var(--mtg-on-accent, var(--text-on-accent)) 16%, transparent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
+}
+
+.mtg-home-block-accent .mtg-home-overview-row,
+.mtg-home-block-accent .mtg-home-overview-value {
+	color: var(--mtg-on-accent, var(--text-on-accent));
+}
+
+.mtg-home-block-accent .mtg-home-overview-row:hover {
+	background: color-mix(in srgb, var(--mtg-on-accent, var(--text-on-accent)) 12%, transparent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
+}
+
+.mtg-home-block-accent .mtg-home-sync-row.is-warn,
+.mtg-home-block-accent .mtg-home-sync-row.is-error {
+	color: var(--mtg-on-accent, var(--text-on-accent));
+}
+
+/* The sync state's dot sits on the accent now: a ring in the text colour keeps it a marker whatever its own colour. */
+.mtg-home-block-accent .mtg-home-sync-row::before {
+	box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--mtg-on-accent, var(--text-on-accent)) 85%, transparent);
+}
+
+.mtg-home-block-accent .mtg-search-add-btn.mtg-search-add-btn.mtg-search-add-btn {
+	background: color-mix(in srgb, var(--mtg-block-accent) 50%, #000);
+	color: color-mix(in srgb, var(--mtg-block-accent) 10%, #fff);
+	box-shadow: none;
 }
 
 
@@ -12441,7 +12777,7 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	border-radius: 6px;
+	border-radius: 999px;
 	background: color-mix(in srgb, var(--background-modifier-hover) 60%, transparent);
 	cursor: pointer;
 	color: var(--text-muted);
@@ -12449,7 +12785,7 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 
 .mtg-home-carousel-arrow:hover {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 .mtg-home-carousel-arrow.is-disabled {
@@ -12591,7 +12927,7 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	display: flex;
 	gap: 3px;
 	background: var(--background-primary);
-	border-radius: 6px;
+	border-radius: 999px;
 	padding: 2px;
 }
 
@@ -12602,7 +12938,7 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	box-shadow: none;
 	padding: 0.3em 0.7em;
 	font-size: 0.78em;
-	border-radius: 5px;
+	border-radius: 999px;
 	cursor: pointer;
 	color: var(--text-muted);
 }
@@ -12629,7 +12965,7 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 
 .mtg-home-trends-period-btn.is-active {
 	background: var(--mtg-accent, var(--interactive-accent));
-	color: var(--text-on-accent);
+	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
 .mtg-home-trends-vendor-caret {
@@ -12788,6 +13124,154 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	height: 0.85em;
 }
 
+/* "Price alerts" (renderHomePriceAlerts): the rows of Market trends, as many side by side as fit at the width a row
+   needs to stay readable (see .mtg-home-trends-col). min() keeps the one column inside a block narrower than that. */
+.mtg-home-alerts-list {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(18em, 100%), 1fr));
+	gap: 0.5em;
+}
+
+/* The groups of the opened list ("Reached", "Waiting", "No longer held") and the line of a list with nothing reached. */
+.mtg-home-alerts-group {
+	margin: 0.9em 0 0.45em;
+	font-size: 0.75em;
+	font-weight: 700;
+	color: var(--text-muted);
+}
+
+.mtg-home-alerts-top > .mtg-home-alerts-group:first-child {
+	margin-top: 0;
+}
+
+/* "Show all" and "Show less" (renderHomePriceAlerts, same 0.3s): the heading of the cards already shown folds in and out,
+   their crosses widen in and out, and what is revealed below is slid in pixels by the script. */
+.mtg-home-alerts-top > .mtg-home-alerts-group {
+	overflow: hidden;
+	max-height: 2em;
+	transition: max-height 0.3s cubic-bezier(0.4, 0, 0.2, 1), margin 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+		opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1), visibility 0.3s;
+}
+
+.mtg-home-alerts .mtg-home-block-body:not(.is-open) > .mtg-home-alerts-top > .mtg-home-alerts-group {
+	visibility: hidden;
+	max-height: 0;
+	margin: 0;
+	opacity: 0;
+}
+
+/* A formatting context of its own at all times, so that the margins inside count alike at rest and while sliding. */
+.mtg-home-alerts-extra {
+	display: flow-root;
+}
+
+.mtg-home-alerts-extra.is-moving {
+	overflow: hidden;
+	height: var(--mtg-alerts-extra-h, 0);
+	opacity: 1;
+	transition: height 0.3s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.mtg-home-alerts-extra.is-moving.is-faded {
+	opacity: 0;
+}
+
+.mtg-home-alerts-list.is-rest {
+	margin-top: 0.5em;
+}
+
+.mtg-home-alerts-empty {
+	font-size: 0.8em;
+	color: var(--text-muted);
+	text-align: center;
+}
+
+/* The target ends with its direction ("or more", "or less"): on a narrow phone it takes a second line rather than being
+   cut there. */
+.mtg-home-alerts .mtg-home-trends-row-meta {
+	white-space: normal;
+}
+
+/* A row with no card to open. */
+.mtg-home-trends-row.is-static {
+	cursor: default;
+}
+
+.mtg-home-trends-row.is-static:hover {
+	background: var(--background-secondary-alt);
+}
+
+/* The cross that removes an alert (S, with a larger tap area on touch: see "TAP AREAS ON TOUCH SCREENS"). Class repeated
+   against Obsidian's own button rules on a phone and a tablet (height, side padding). */
+.mtg-home-alerts-remove.mtg-home-alerts-remove.mtg-home-alerts-remove {
+	position: relative;
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: var(--mtg-ctl-s);
+	height: var(--mtg-ctl-s);
+	padding: 0;
+	border: none;
+	border-radius: 50%;
+	box-shadow: none;
+	background: var(--background-modifier-border);
+	color: var(--text-muted);
+	cursor: pointer;
+	/* The row's em, for the gap taken back below. */
+	font-size: inherit;
+	transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1), margin 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+		opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1), visibility 0.3s;
+}
+
+/* Closed block: no width, and the row's gap taken back (.mtg-home-trends-row: 0.9em). */
+.mtg-home-alerts .mtg-home-block-body:not(.is-open) > .mtg-home-alerts-top .mtg-home-alerts-remove.mtg-home-alerts-remove {
+	visibility: hidden;
+	overflow: hidden;
+	width: 0;
+	min-width: 0;
+	margin-left: -0.9em;
+	opacity: 0;
+}
+
+.mtg-home-alerts-remove.mtg-home-alerts-remove.mtg-home-alerts-remove:hover {
+	background: var(--background-modifier-border-hover);
+	color: var(--text-normal);
+	box-shadow: none;
+}
+
+.mtg-home-alerts-remove.is-asking {
+	visibility: hidden;
+}
+
+/* The two buttons may run under the cross, whose place is kept but unseen while the row asks: without that room they
+   went onto two lines in a narrow column (three columns on a tablet in landscape). */
+.mtg-home-alerts-confirm {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5em;
+	margin-top: 0.35em;
+	margin-right: calc(-1 * var(--mtg-ctl-s));
+}
+
+.mtg-home-alerts-confirm-btn.mtg-home-alerts-confirm-btn.mtg-home-alerts-confirm-btn {
+	position: relative;
+	height: var(--mtg-ctl-s);
+	padding: 0 0.9em;
+	font-size: 0.75em;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.mtg-home-alerts-confirm-btn.mtg-home-alerts-confirm-btn.is-danger {
+	color: var(--text-error);
+}
+
+.mtg-home-trends-tag.is-muted {
+	color: var(--text-muted);
+	background: var(--background-modifier-border);
+}
+
 /* "Owned ×N" / "Wantlist" badges — a 4th line, only on the rare row whose
    card (same printing AND finish) the user owns/wants. Accent-tinted pills:
    deliberately NOT a tint on the whole card, which .mtg-card-row-selected
@@ -12827,6 +13311,78 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 .mtg-home-trends-tag-icon svg {
 	width: 1em;
 	height: 1em;
+}
+
+/* A list or wantlist with a price alert is shown on its own picture (ui/price-alert-cover.ts): its row in Home's "Price
+   alerts" block, and the notice. The picture goes under a scrim, darker where the text is, so that white text reads on
+   any artwork, in both themes. These rules stay after .mtg-home-trends-row.is-static:hover, which they must beat. The
+   row keeps the height of a card's row (its 78px picture plus the padding). */
+.mtg-home-trends-row.mtg-home-alerts-cover,
+.mtg-home-trends-row.mtg-home-alerts-cover:hover {
+	min-height: calc(78px + 1.2em);
+	padding-left: 1em;
+	background: linear-gradient(90deg, rgba(0, 0, 0, 0.82) 0%, rgba(0, 0, 0, 0.64) 55%, rgba(0, 0, 0, 0.4) 100%),
+		var(--mtg-alert-cover) center 30% / cover no-repeat, #1e1e1e;
+	color: #fff;
+	text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+.mtg-home-trends-row.mtg-home-alerts-cover:not(.is-static):hover {
+	background: linear-gradient(90deg, rgba(0, 0, 0, 0.74) 0%, rgba(0, 0, 0, 0.54) 55%, rgba(0, 0, 0, 0.28) 100%),
+		var(--mtg-alert-cover) center 30% / cover no-repeat, #1e1e1e;
+}
+
+.mtg-home-alerts-cover .mtg-home-trends-row-set,
+.mtg-home-alerts-cover .mtg-home-trends-row-meta {
+	color: rgba(255, 255, 255, 0.88);
+}
+
+.mtg-home-alerts-cover .mtg-home-trends-tag {
+	color: #fff;
+	background: rgba(255, 255, 255, 0.22);
+	text-shadow: none;
+}
+
+.mtg-home-alerts-cover .mtg-home-alerts-confirm {
+	text-shadow: none;
+}
+
+.mtg-home-alerts-cover .mtg-home-alerts-remove.mtg-home-alerts-remove.mtg-home-alerts-remove {
+	background: rgba(0, 0, 0, 0.55);
+	color: #fff;
+}
+
+.mtg-home-alerts-cover .mtg-home-alerts-remove.mtg-home-alerts-remove.mtg-home-alerts-remove:hover {
+	background: rgba(0, 0, 0, 0.75);
+	color: #fff;
+}
+
+/* Three classes: Obsidian's `.is-phone .notice` lays the notice out as a row. */
+.notice.mtg-alert-notice.mtg-alert-notice {
+	min-width: min(18em, 100%);
+	background: linear-gradient(90deg, rgba(0, 0, 0, 0.86) 0%, rgba(0, 0, 0, 0.66) 60%, rgba(0, 0, 0, 0.4) 100%),
+		var(--mtg-alert-cover) center 30% / cover no-repeat, #1e1e1e;
+	color: #fff;
+	text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+.mtg-alert-notice .notice-message {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.mtg-alert-notice-kicker {
+	font-size: 0.8em;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	opacity: 0.8;
+}
+
+.mtg-alert-notice-name {
+	margin: 0.15em 0;
+	font-size: 1.3em;
+	font-weight: 600;
 }
 
 /* Data-age banner (2026-09-23): shown above the columns when cardbase's
@@ -12888,7 +13444,7 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	border: none;
 	box-shadow: none;
 	padding: 0.35em 0.9em;
-	border-radius: 6px;
+	border-radius: 999px;
 	font-size: 0.78em;
 	font-weight: 600;
 	color: var(--text-muted);
@@ -13012,11 +13568,300 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	padding-right: 0.9em;
 }
 
+/* Text on the plugin's accent. Anything drawn ON a background of the plugin's own accent (`var(--mtg-accent, var(--interactive-accent))`)
+   takes its colour from `var(--mtg-on-accent, var(--text-on-accent))`, never `--text-on-accent` alone and never a hard-coded white:
+   "Accent color" is a free picker, and `ui/color-scheme.ts` sets `--mtg-on-accent` to black for a colour too light for white.
+   `__tests__/color-scheme-palette.test.ts` fails on a bare one. */
+
+.mtg-scheme-root {
+	--button-radius: 999px;
+	--button-corner-shape: round;
+}
+
+.mtg-card-detail-modal,
+.mtg-grading-modal {
+	--button-radius: var(--input-radius);
+	--button-corner-shape: var(--corner-shape);
+}
+
+/* >>> Colour themes (src/ui/color-scheme.ts; docs/history/color-scheme.md). A theme is a set of values for Obsidian's grey ramp and accent, drawn on the
+   scheme roots that carry `.mtg-theme-<id>`. The same element is given Obsidian's own mapping (the text and the backgrounds as functions of the ramp),
+   read from the running app and declared inline (src/ui/obsidian-palette.ts), so it picks these values up. One rule per scheme: the scheme (forced, or
+   Obsidian's) decides which variant is drawn.
+   A theme may declare ONLY the grey ramp (`--color-base-*`), the accent (`--accent-h/s/l`: Obsidian derives the accent shades from them),
+   `--text-on-accent` and the plugin's own `--mtg-pinned-tile-bg` and `--mtg-accent-on-dark` (the fixed dark tile of "All cards" / "All wanted", which
+   carries white text and a light accent price in both variants): anything else of Obsidian's is declared inline and would win over the rule. The status
+   colours (red, green, orange) stay Obsidian's.
+   An accent chosen in the plugin's settings (`--mtg-accent`) still wins where the plugin uses it; `--text-on-accent` stays the theme's. */
+
+/* Grimoire: warm brown-black and gold ink (dark), parchment and sepia (light). */
+.mtg-theme-grimoire.mtg-palette-own.mtg-scheme-dark.mtg-scheme-root {
+	--color-base-00: #1a1510;
+	--color-base-05: #1e1913;
+	--color-base-10: #221c15;
+	--color-base-20: #272019;
+	--color-base-25: #2f271f;
+	--color-base-30: #362d24;
+	--color-base-35: #463b30;
+	--color-base-40: #625447;
+	--color-base-50: #807160;
+	--color-base-60: #a89b8a;
+	--color-base-70: #beb3a4;
+	--color-base-100: #eae0cf;
+	--accent-h: 39;
+	--accent-s: 62%;
+	--accent-l: 54%;
+	--text-on-accent: #241a0b;
+	--mtg-pinned-tile-bg: #362d24;
+	--mtg-accent-on-dark: #dbab61;
+}
+
+.mtg-theme-grimoire.mtg-palette-own.mtg-scheme-light.mtg-scheme-root {
+	--color-base-00: #f9f4e9;
+	--color-base-05: #f7f2e5;
+	--color-base-10: #f5eee0;
+	--color-base-20: #f0e9d8;
+	--color-base-25: #e8dfcc;
+	--color-base-30: #ddd2bd;
+	--color-base-35: #d2c5af;
+	--color-base-40: #bdac93;
+	--color-base-50: #95826a;
+	--color-base-60: #756048;
+	--color-base-70: #5f4a35;
+	--color-base-100: #302317;
+	--accent-h: 38;
+	--accent-s: 72%;
+	--accent-l: 31%;
+	--text-on-accent: #fffaf0;
+	--mtg-pinned-tile-bg: #3a2f25;
+	--mtg-accent-on-dark: #dbab61;
+}
+
+/* Midnight: blue-black slate and azure (dark), pale blue paper and ink blue (light). */
+.mtg-theme-midnight.mtg-palette-own.mtg-scheme-dark.mtg-scheme-root {
+	--color-base-00: #0d131d;
+	--color-base-05: #0f1622;
+	--color-base-10: #111926;
+	--color-base-20: #151d2c;
+	--color-base-25: #1a2334;
+	--color-base-30: #1f2a3c;
+	--color-base-35: #2a364b;
+	--color-base-40: #424f67;
+	--color-base-50: #5c6b84;
+	--color-base-60: #8594ad;
+	--color-base-70: #9facc4;
+	--color-base-100: #ccd8ed;
+	--accent-h: 217;
+	--accent-s: 96%;
+	--accent-l: 62%;
+	--text-on-accent: #06142b;
+	--mtg-pinned-tile-bg: #1f2b40;
+	--mtg-accent-on-dark: #6eacfd;
+}
+
+.mtg-theme-midnight.mtg-palette-own.mtg-scheme-light.mtg-scheme-root {
+	--color-base-00: #e8effa;
+	--color-base-05: #e4ecf8;
+	--color-base-10: #e0e8f6;
+	--color-base-20: #d7e2f1;
+	--color-base-25: #cad7ea;
+	--color-base-30: #bbcadf;
+	--color-base-35: #adbdd5;
+	--color-base-40: #90a3c1;
+	--color-base-50: #637a9c;
+	--color-base-60: #42597b;
+	--color-base-70: #2f4565;
+	--color-base-100: #142133;
+	--accent-h: 217;
+	--accent-s: 76%;
+	--accent-l: 40%;
+	--text-on-accent: #f6f9ff;
+	--mtg-pinned-tile-bg: #243049;
+	--mtg-accent-on-dark: #6eacfd;
+}
+
+
+/* Emerald: forest green and mint (dark), pale mint paper and deep green (light). */
+.mtg-theme-emerald.mtg-palette-own.mtg-scheme-dark.mtg-scheme-root {
+	--color-base-00: #0f1a16;
+	--color-base-05: #121f1a;
+	--color-base-10: #14231d;
+	--color-base-20: #182821;
+	--color-base-25: #1d3028;
+	--color-base-30: #23372f;
+	--color-base-35: #2f463d;
+	--color-base-40: #476256;
+	--color-base-50: #627f73;
+	--color-base-60: #8aa89c;
+	--color-base-70: #a3bfb4;
+	--color-base-100: #d2e7de;
+	--accent-h: 158;
+	--accent-s: 52%;
+	--accent-l: 50%;
+	--text-on-accent: #05241a;
+	--mtg-pinned-tile-bg: #1f3027;
+	--mtg-accent-on-dark: #59cc9c;
+}
+
+.mtg-theme-emerald.mtg-palette-own.mtg-scheme-light.mtg-scheme-root {
+	--color-base-00: #ebf7f1;
+	--color-base-05: #e7f5ee;
+	--color-base-10: #e3f2eb;
+	--color-base-20: #dcede4;
+	--color-base-25: #d0e4da;
+	--color-base-30: #c1d9cd;
+	--color-base-35: #b3cec1;
+	--color-base-40: #99b8a8;
+	--color-base-50: #678978;
+	--color-base-60: #48755e;
+	--color-base-70: #34604a;
+	--color-base-100: #182f24;
+	--accent-h: 158;
+	--accent-s: 70%;
+	--accent-l: 27%;
+	--text-on-accent: #f5fffa;
+	--mtg-pinned-tile-bg: #22392d;
+	--mtg-accent-on-dark: #59cc9c;
+}
+
+/* Crimson: wine-black and coral rose (dark), blush paper and deep red (light). */
+.mtg-theme-crimson.mtg-palette-own.mtg-scheme-dark.mtg-scheme-root {
+	--color-base-00: #1c0f12;
+	--color-base-05: #211216;
+	--color-base-10: #261519;
+	--color-base-20: #2c181d;
+	--color-base-25: #351f24;
+	--color-base-30: #3f272d;
+	--color-base-35: #50353c;
+	--color-base-40: #6e4e56;
+	--color-base-50: #8a6a72;
+	--color-base-60: #aa9298;
+	--color-base-70: #c4b1b5;
+	--color-base-100: #f1e4e8;
+	--accent-h: 8;
+	--accent-s: 72%;
+	--accent-l: 62%;
+	--text-on-accent: #2a0d0f;
+	--mtg-pinned-tile-bg: #3c252b;
+	--mtg-accent-on-dark: #f69c8e;
+}
+
+.mtg-theme-crimson.mtg-palette-own.mtg-scheme-light.mtg-scheme-root {
+	--color-base-00: #fcf5f7;
+	--color-base-05: #fbf1f4;
+	--color-base-10: #f9eef1;
+	--color-base-20: #f5e5e9;
+	--color-base-25: #f0dbe0;
+	--color-base-30: #e7cdd4;
+	--color-base-35: #dfc3ca;
+	--color-base-40: #cdacb4;
+	--color-base-50: #9f6f7b;
+	--color-base-60: #815660;
+	--color-base-70: #693f4a;
+	--color-base-100: #34141c;
+	--accent-h: 352;
+	--accent-s: 70%;
+	--accent-l: 40%;
+	--text-on-accent: #fff6f5;
+	--mtg-pinned-tile-bg: #352227;
+	--mtg-accent-on-dark: #f68e9c;
+}
+
+/* Graphite: cool slate greys and a pale steel accent (dark), clean paper and slate blue (light). The greys carry a slight blue tint on purpose:
+   a pure neutral would be flagged by tools/harness/theme-leak-scan.js. */
+.mtg-theme-graphite.mtg-palette-own.mtg-scheme-dark.mtg-scheme-root {
+	--color-base-00: #141518;
+	--color-base-05: #17191c;
+	--color-base-10: #1a1d20;
+	--color-base-20: #202327;
+	--color-base-25: #272b2f;
+	--color-base-30: #303339;
+	--color-base-35: #3d4148;
+	--color-base-40: #585d65;
+	--color-base-50: #787e87;
+	--color-base-60: #9da2aa;
+	--color-base-70: #bdc1c7;
+	--color-base-100: #ebedef;
+	--accent-h: 205;
+	--accent-s: 30%;
+	--accent-l: 72%;
+	--text-on-accent: #10161b;
+	--mtg-pinned-tile-bg: #272b30;
+	--mtg-accent-on-dark: #bacfde;
+}
+
+.mtg-theme-graphite.mtg-palette-own.mtg-scheme-light.mtg-scheme-root {
+	--color-base-00: #f8f8fa;
+	--color-base-05: #f5f6f7;
+	--color-base-10: #f2f3f5;
+	--color-base-20: #ebedef;
+	--color-base-25: #e3e5e8;
+	--color-base-30: #d6d9de;
+	--color-base-35: #cdd0d5;
+	--color-base-40: #b7bcc2;
+	--color-base-50: #777e88;
+	--color-base-60: #5e656e;
+	--color-base-70: #454b54;
+	--color-base-100: #191e24;
+	--accent-h: 215;
+	--accent-s: 28%;
+	--accent-l: 30%;
+	--text-on-accent: #f5f8fa;
+	--mtg-pinned-tile-bg: #272b30;
+	--mtg-accent-on-dark: #bac9de;
+}
+
+/* Amethyst: ink violet and orchid (dark), lavender white and deep violet (light). The accent sits at hue 283 / 268, away from Obsidian's own
+   violet (258), so the theme does not read as the default palette with a purple page. */
+.mtg-theme-amethyst.mtg-palette-own.mtg-scheme-dark.mtg-scheme-root {
+	--color-base-00: #15101e;
+	--color-base-05: #191323;
+	--color-base-10: #1c1627;
+	--color-base-20: #211a2e;
+	--color-base-25: #282037;
+	--color-base-30: #312840;
+	--color-base-35: #403651;
+	--color-base-40: #5d5170;
+	--color-base-50: #817693;
+	--color-base-60: #a39bb0;
+	--color-base-70: #c0b9ca;
+	--color-base-100: #ece8f3;
+	--accent-h: 283;
+	--accent-s: 72%;
+	--accent-l: 68%;
+	--text-on-accent: #1c0f2b;
+	--mtg-pinned-tile-bg: #2f2442;
+	--mtg-accent-on-dark: #dfa1f7;
+}
+
+.mtg-theme-amethyst.mtg-palette-own.mtg-scheme-light.mtg-scheme-root {
+	--color-base-00: #f9f7fd;
+	--color-base-05: #f6f2fb;
+	--color-base-10: #f3effa;
+	--color-base-20: #ece7f6;
+	--color-base-25: #e4ddf0;
+	--color-base-30: #d8cfe7;
+	--color-base-35: #cfc5e0;
+	--color-base-40: #baaece;
+	--color-base-50: #7e6c9d;
+	--color-base-60: #655681;
+	--color-base-70: #4f3f69;
+	--color-base-100: #221537;
+	--accent-h: 268;
+	--accent-s: 62%;
+	--accent-l: 42%;
+	--text-on-accent: #fbf8ff;
+	--mtg-pinned-tile-bg: #281f37;
+	--mtg-accent-on-dark: #dfa1f7;
+}
+/* <<< Colour themes */
+
 /* Categorical colours of the donut charts (Home's "Breakdown" tabs: type, finish, language). The light and the dark theme
    each have their own steps of the same hues, validated against their own surface (the six slots used here, with the
    wrap-around pair of a ring). The condition tab uses the colours of the condition badges and the colour and rarity tabs
    their fixed hex: only these are theme-dependent. `-other` is the grey of a catch-all slice. */
-body {
+body,
+.mtg-scheme-light {
 	--mtg-cat-1: #2a78d6;
 	--mtg-cat-2: #eb6834;
 	--mtg-cat-3: #1baf7a;
@@ -13026,7 +13871,7 @@ body {
 	--mtg-cat-other: #898781;
 }
 
-body.theme-dark {
+.mtg-scheme-dark {
 	--mtg-cat-1: #3987e5;
 	--mtg-cat-2: #d95926;
 	--mtg-cat-3: #199e70;
@@ -13370,6 +14215,111 @@ body.theme-dark {
 	top: -1000px;
 	left: -1000px;
 	opacity: 0;
+}
+
+/* The name of the artist with an artwork shown alone, and the copyright line under the pictures (ui/cover-credit.ts,
+   Scryfall's image rules). White over a picture; where the background is the theme's (cover chooser, copyright line),
+   the theme's muted color. */
+.mtg-cover-credit {
+	font-size: 8px;
+	font-weight: 400;
+	line-height: 1.4;
+	color: rgba(255, 255, 255, 0.72);
+	text-shadow: 0 1px 2px #000;
+}
+
+/* The brush in front of the name, sized with the text: the second rule beats Obsidian's own size for every icon. */
+.mtg-cover-credit-icon {
+	display: inline-block;
+	width: 1.2em;
+	height: 1.2em;
+	margin-right: 0.3em;
+	vertical-align: -0.2em;
+}
+
+.mtg-cover-credit-icon > .svg-icon {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+/* At the other end of the tile's last line, on a line of its own when there is no room. */
+.mtg-set-tile-foot,
+.mtg-copy-card-gallery-foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: normal 0.6em;
+}
+
+.mtg-set-tile-foot > .mtg-cover-credit,
+.mtg-copy-card-gallery-foot > .mtg-cover-credit,
+.mtg-home-trends-tags > .mtg-cover-credit {
+	margin-left: auto;
+	text-align: right;
+}
+
+/* The text beside a tile's pictogram takes the rest of the tile, so that its last line ends at the tile's edge. */
+.mtg-set-tile-icon-row > .mtg-set-tile-pinned-text {
+	flex: 1;
+}
+
+/* On a narrow gallery tile the artist always takes a line of its own, whatever the length of the value, and a tile with
+   no picture keeps that line empty: the names of one grid stay level. */
+.mtg-set-grid:not(.mtg-pinned-tiles-grid) > .mtg-set-tile {
+	container: mtg-gallery-tile / inline-size;
+}
+
+@container mtg-gallery-tile (max-width: 340px) {
+	.mtg-set-tile-foot > .mtg-cover-credit {
+		flex-basis: 100%;
+	}
+
+	.mtg-set-tile:not(.mtg-has-cover-art) .mtg-set-tile-foot::after {
+		content: "\00a0";
+		flex-basis: 100%;
+		font-size: 8px;
+		line-height: 1.4;
+	}
+}
+
+.mtg-home-trends-tags > .mtg-cover-credit {
+	align-self: flex-end;
+}
+
+.mtg-cover-picker-tile > .mtg-cover-credit {
+	display: block;
+	text-align: center;
+	color: var(--text-muted);
+	text-shadow: none;
+}
+
+.mtg-cover-picker-grid > .mtg-cover-copyright {
+	grid-column: 1 / -1;
+}
+
+.mtg-alert-notice-credit {
+	margin-top: 0.3em;
+	text-align: right;
+	font-size: 8px;
+	opacity: 0.75;
+}
+
+.mtg-cover-copyright {
+	text-align: center;
+	font-size: 11px;
+	color: var(--text-muted);
+}
+
+/* Under a gallery: room below, so that at the end of the page the back-to-top button does not sit on the last tile,
+   and at the sides, so that it does not sit on this line either. */
+.mtg-collection-body > .mtg-cover-copyright {
+	margin-top: 0.9em;
+	padding: 0 56px 4.5em;
+}
+
+.mtg-home-block-body > .mtg-cover-copyright {
+	margin-top: 0.7em;
 }
 
 /* Obsidian 1.15 paints a snapshot of the last session in an <iframe srcdoc> while the real window

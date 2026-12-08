@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // wantlist-mutations.ts imports api/scryfall.ts, which imports `requestUrl` from "obsidian" (types only, no runtime).
 vi.mock("obsidian", () => ({ requestUrl: vi.fn() }));
 
+import { groupByWantlist } from "../core/price";
 import * as wantlistMutations from "./wantlist-mutations";
+import * as priceAlerts from "./price-alerts";
 import { colCard, idsOf, makePlugin, saves, scry, totalCount, wantCard } from "./__tests__/plugin-harness";
 import type { Obj, TestPlugin } from "./__tests__/plugin-harness";
 
@@ -22,7 +24,7 @@ const wA = { id: "wA", name: "Alpha", dateCreated: 2 };
 const wB = { id: "wB", name: "Beta", dateCreated: 3 };
 
 function plugin(wantlist: Obj[] = [], extra: Obj = {}): TestPlugin {
-	return makePlugin([wantlistMutations], { wantlists: [inbox, wA, wB], wantlist, ...extra });
+	return makePlugin([wantlistMutations, priceAlerts], { wantlists: [inbox, wA, wB], wantlist, ...extra });
 }
 const w = (id: string, over: Obj = {}) => wantCard({ id, listId: "wA", ...over });
 const row = (p: TestPlugin, id: string): Obj => p.settings.wantlist.find((c: Obj) => c.id === id)!;
@@ -470,5 +472,51 @@ describe("addMissingCardsToWantlist", () => {
 		expect(p.addMissingCardsToWantlist([missing("1")], "gone")).toEqual({ added: 0, alreadyThere: 0 });
 		expect(p.settings.wantlist).toEqual([]);
 		expect(saves(p)).toBe(0);
+	});
+});
+
+describe("the cover outlives the wanted card it was chosen on", () => {
+	const art = (file: string) => `https://cards.scryfall.io/art/front/a/b/${file}.webp?1`;
+	const shown = (p: TestPlugin) => groupByWantlist(p.settings.wantlists, p.settings.wantlist, "usd").find((g) => g.id === "wA")!.cover.image;
+	const chosen = () => {
+		const p = plugin([
+			w("one", { artCropUrl: art("elf"), priceUsd: "1" }),
+			w("two", { artCropUrl: art("elf"), finish: "foiled", priceUsd: "1" }),
+			w("dear", { scryfallId: "s9", artCropUrl: art("dragon"), priceUsd: "90" }),
+		]);
+		p.setWantlistCoverCard("wA", "one");
+		return p;
+	};
+
+	it("stays on the other row with the same picture once that one is removed", () => {
+		const p = chosen();
+		p.removeWantlistCard("one");
+		expect(shown(p)).toBe(art("elf"));
+	});
+
+	it("follows its row to another printing, and forgets the picture with Automatic", () => {
+		const p = chosen();
+		p.changeWantlistCardPrinting("one", scry("s2", { image_uris: { normal: "n", art_crop: art("goblin") } } as never));
+		expect(p.settings.wantlists[1].coverPicture).toBe("https://cards.scryfall.io/art/front/a/b/goblin.webp");
+		p.setWantlistCoverCard("wA", undefined);
+		expect("coverPicture" in p.settings.wantlists[1]).toBe(false);
+	});
+});
+
+// A wanted card is a plain copy once owned: it never joins a graded row of the list (since 2026-12-08).
+describe("a wanted card reaching a list that holds a graded copy", () => {
+	const ways: [string, string, (p: TestPlugin) => void][] = [
+		["copied", "", (p) => p.copyWantlistCardToList("w1", "lA")],
+		["acquired", "NM", (p) => p.moveWantlistCardToCollectionNoSave("w1", "lA", "NM", "en")],
+	];
+
+	it.each(ways)("stays plain when %s", (_way, condition, run) => {
+		const slab = colCard({ id: "g", listId: "lA", language: condition ? "en" : "", condition, gradingGrade: 10 });
+		const p = plugin([w("w1")], { lists: [{ id: "lA", name: "A", dateCreated: 1 }], collection: [slab] });
+		run(p);
+		expect(p.settings.collection.map((c: Obj) => [c.count, c.gradingGrade])).toEqual([
+			[1, 10],
+			[1, undefined],
+		]);
 	});
 });

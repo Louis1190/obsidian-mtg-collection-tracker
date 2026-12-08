@@ -11,6 +11,9 @@ import {
 	parseConditionValue,
 	parseCustomPriceValue,
 	parseDateAddedValue,
+	parseDeckBoardValue,
+	parseDeckFunctionValue,
+	parseOwnedValue,
 	isAlphaSet,
 	hasDistinctArtCrop,
 	formatArtistCredit,
@@ -200,6 +203,24 @@ describe("parseCustomPriceValue", () => {
 		["0", "0"],
 	])("keeps what was typed: %j stays %j", (raw, kept) => {
 		expect(parseCustomPriceValue(raw)).toBe(kept);
+	});
+});
+
+describe("what a deck's CSV says of a card", () => {
+	it("reads a board by its name, whatever the case, and nothing else", () => {
+		expect(["mainboard", "Sideboard", " MAYBEBOARD "].map(parseDeckBoardValue)).toEqual(["mainboard", "sideboard", "maybeboard"]);
+		expect(["", "side", "commander", undefined].map(parseDeckBoardValue)).toEqual([undefined, undefined, undefined, undefined]);
+	});
+
+	it("reads a function of the plugin's list, spelled as the plugin does, and nothing else", () => {
+		expect(["commander", "RAMP", "Draw"].map(parseDeckFunctionValue)).toEqual(["Commander", "Ramp", "Draw"]);
+		expect(["", "Ramps", "=1+1", undefined].map(parseDeckFunctionValue)).toEqual([undefined, undefined, undefined, undefined]);
+	});
+
+	it("reads owned as yes or no, and says nothing of anything else", () => {
+		expect(["yes", "True", "1"].map(parseOwnedValue)).toEqual([true, true, true]);
+		expect(["no", "FALSE", "0"].map(parseOwnedValue)).toEqual([false, false, false]);
+		expect(["", "3", "maybe", undefined].map(parseOwnedValue)).toEqual([undefined, undefined, undefined, undefined]);
 	});
 });
 

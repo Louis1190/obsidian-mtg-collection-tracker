@@ -56,6 +56,20 @@ export function listBackups(files: BackupFileInfo[]): BackupListItem[] {
 		.sort((a, b) => b.date.localeCompare(a.date) || b.mtime - a.mtime || a.name.localeCompare(b.name));
 }
 
+// When the newest AUTOMATIC backup among these files was written, 0 when there is none. The day in the file's name
+// bounds its modification time: some synchronisers give a copy the time it arrived, not the time it was written.
+export function newestAutoBackupTime(files: BackupFileInfo[]): number {
+	let newest = 0;
+	for (const file of files) {
+		if (!isBackupFileName(file.name) || backupKind(file.name) !== "automatic") continue;
+		const day = /(\d{4}-\d{2}-\d{2})/.exec(file.name);
+		// The name's day is a UTC one (runAutoBackup).
+		const endOfDay = day ? Date.parse(`${day[1]}T23:59:59.999Z`) : NaN;
+		newest = Math.max(newest, Number.isNaN(endOfDay) ? file.mtime : Math.min(file.mtime, endOfDay));
+	}
+	return newest;
+}
+
 export function formatFileSize(bytes: number): string {
 	if (bytes < 1024) return `${bytes} B`;
 	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;

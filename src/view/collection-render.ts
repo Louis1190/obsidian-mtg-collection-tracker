@@ -10,6 +10,7 @@ import {
 	CONDITIONS,
 	getCondition,
 } from "../core/card-model";
+import { addCoverCopyrightIfShown, addCoverCredit, COVER_ART_CLASS } from "../ui/cover-credit";
 import { openPickerMenu } from "../ui/picker-menu";
 import { createConditionIcon, createFlagImg, createLanguageIcon } from "../ui/option-icons";
 import { getRarityColor, applySvgColor, toCsvField } from "../api/scryfall";
@@ -35,11 +36,12 @@ import {
 	displayedPriceOf,
 	cardValue,
 	formatMoney,
-	pickCoverImage,
+	pickCover,
 	groupByList,
 } from "../core/price";
 import {
 	ALL_CARDS_ID,
+	CollectionList,
 } from "../core/data-model";
 import { formatCountTitle } from "../core/count-title";
 import { ZipEntry } from "../core/zip";
@@ -64,6 +66,7 @@ import { CopyCardModal } from "../modals/copy-card-modal";
 import type { MTGCollectionView } from "../view";
 import { setSvgMarkup } from "../ui/svg-markup";
 import { describeSetProgress, formatSetProgress } from "../core/set-progress";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /*  My Collection: section/grid/detail rendering, row + tile building,
@@ -71,11 +74,15 @@ import { describeSetProgress, formatSetProgress } from "../core/set-progress";
     view.ts on 2026-09-10 ("Phase 5b").  */
 /* -------------------------------------------------------------------------- */
 
-export function triggerImportCollection(this: MTGCollectionView, targetListId?: string) {
+export function triggerImportCollection(
+	this: MTGCollectionView,
+	targetListId?: string,
+	newList?: Pick<CollectionList, "name" | "linkedSet">
+) {
 	importCsvFile(this, {
 		accept: ".csv,text/csv",
 		skippedLabel: "not found",
-		run: (text, onStatus) => this.plugin.importCsv(text, onStatus, targetListId),
+		run: (text, onStatus) => this.plugin.importCsv(text, onStatus, targetListId, newList),
 	});
 }
 
@@ -209,7 +216,7 @@ export function renderCollectionSection(this: MTGCollectionView) {
 		// part, remain in totalCards/totalValue.
 		const realListCount = this.plugin.settings.lists.filter((l) => !l.isInbox).length;
 		this.headerStatsEl.setText(
-			`${realListCount} lists · ${totalCards} cards · ${formatMoney(totalValue, currency)}`
+			`${formatCount(realListCount)} lists · ${formatCount(totalCards)} cards · ${formatMoney(totalValue, currency)}`
 		);
 	}
 
@@ -308,7 +315,7 @@ export function renderListGrid(this: MTGCollectionView) {
 				cards: allCards,
 				totalQty: allCards.reduce((s, c) => s + c.count, 0),
 				totalValue: allCards.reduce((s, c) => s + cardValue(c, this.plugin.settings.priceCurrency), 0),
-				coverImage: pickCoverImage(allCards, this.plugin.settings.priceCurrency),
+				cover: pickCover(allCards, this.plugin.settings.priceCurrency),
 			});
 		}
 		// On a phone in portrait the two tiles become a one-line snapping carousel (CSS) with
@@ -394,6 +401,7 @@ export function renderListGrid(this: MTGCollectionView) {
 	});
 
 	groups.forEach((group) => this.renderListTile(grid, group));
+	addCoverCopyrightIfShown(this.bodyEl, grid);
 }
 
 // isInbox: tile of the "Inbox" system list (see
@@ -417,9 +425,11 @@ export function renderListTile(this: MTGCollectionView, grid: HTMLElement, group
 	// "All Cards" no longer has a background image either (explicitly
 	// requested, "Remove the background image of 'All cards'") — fixed dark
 	// gray instead, see .mtg-set-tile-all-cards, styles.css.
-	if (group.coverImage && !isInbox && !isVirtual) {
+	const showsArt = !!group.cover.image && !isInbox && !isVirtual;
+	if (showsArt) {
+		tile.addClass(COVER_ART_CLASS);
 		const bg = tile.createDiv({ cls: "mtg-set-tile-bg" });
-		bg.style.backgroundImage = `linear-gradient(180deg, rgba(0,0,0,0.15), rgba(0,0,0,0.85)), url("${group.coverImage}")`;
+		bg.style.backgroundImage = `linear-gradient(180deg, rgba(0,0,0,0.15), rgba(0,0,0,0.85)), url("${group.cover.image}")`;
 	}
 	const content = tile.createDiv({ cls: "mtg-set-tile-content" });
 
@@ -471,7 +481,7 @@ export function renderListTile(this: MTGCollectionView, grid: HTMLElement, group
 
 	textParent.createDiv({ cls: "mtg-set-tile-name", text: group.name });
 	const countsLine = textParent.createDiv({ cls: "mtg-set-tile-meta" });
-	const counts = `${group.cards.length} unique · ${group.totalQty} cards`;
+	const counts = `${formatCount(group.cards.length)} unique · ${formatCount(group.totalQty)} cards`;
 	// A list linked to a set says how much of it it holds, once the sizes of the sets are known: after the counts,
 	// or under them when the tile is too narrow (styles.css, .mtg-set-tile-counts, which also draws the dot between).
 	const progress = group.linkedSet ? this.plugin.getSetProgress(group.linkedSet, group.cards) : null;
@@ -486,11 +496,13 @@ export function renderListTile(this: MTGCollectionView, grid: HTMLElement, group
 	} else {
 		countsLine.setText(counts);
 	}
-	const tileValue = textParent.createDiv({
+	const foot = textParent.createDiv({ cls: "mtg-set-tile-foot" });
+	const tileValue = foot.createDiv({
 		cls: "mtg-set-tile-value",
 		text: formatMoney(group.totalValue, this.plugin.settings.priceCurrency),
 	});
 	renderPriceTrend(this.plugin, tileValue, group.cards, this.plugin.settings.priceCurrency);
+	if (showsArt) addCoverCredit(foot, group.cover.artist);
 
 	// Gallery selection mode: "All Cards" (virtual aggregate) and "Inbox"
 	// (system list) are never selectable — see nonSelectable above.
@@ -545,7 +557,7 @@ export function renderListGalleryBulkActionsBar(this: MTGCollectionView, contain
 
 	bar.createSpan({
 		cls: "mtg-bulk-actions-count",
-		text: `${this.selectedListIds.size} selected`,
+		text: `${formatCount(this.selectedListIds.size)} selected`,
 	});
 
 	const selectionUtils = bar.createDiv({ cls: "mtg-bulk-selection-utils" });
@@ -618,7 +630,7 @@ export function renderListGalleryBulkActionsBar(this: MTGCollectionView, contain
 						const count = this.selectedListIds.size;
 						navigator.clipboard
 							.writeText(this.listGroupsToTxtLines(selectedGroups()))
-							.then(() => new Notice(`Copied ${count} list(s) to clipboard.`))
+							.then(() => new Notice(`Copied ${formatCount(count)} list(s) to clipboard.`))
 							.catch(() => new Notice("Could not copy to clipboard."));
 					},
 				},
@@ -682,7 +694,7 @@ export function renderListGalleryBulkActionsBar(this: MTGCollectionView, contain
 			const count = this.selectedListIds.size;
 			this.plugin.bulkDeleteLists(Array.from(this.selectedListIds));
 			this.selectedListIds.clear();
-			new Notice(`Deleted ${count} list(s).`);
+			new Notice(`Deleted ${formatCount(count)} list(s).`);
 			this.render();
 		});
 		cancelBtn.addEventListener("click", () => this.render());
@@ -710,7 +722,7 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 					(s, c) => s + cardValue(c, this.plugin.settings.priceCurrency),
 					0
 				),
-				coverImage: pickCoverImage(this.plugin.settings.collection, this.plugin.settings.priceCurrency),
+				cover: pickCover(this.plugin.settings.collection, this.plugin.settings.priceCurrency),
 				linkedSet: undefined,
 		  }
 		: groupByList(
@@ -739,16 +751,16 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 	// reasoning) — rebuilt here on every render() like the rest of this
 	// header, no second persistent sticky element to synchronize anymore (see
 	// the old collectionBackRow, removed). That is what allows a cover image
-	// (same source as the grid tile — groupByList/pickCoverImage,
+	// (same source as the grid tile — groupByList/resolveCover,
 	// core/price.ts) that is truly SINGLE behind the button AND the title at
 	// once — one layer, not two to join together — when the list has an
 	// illustration.
 	const headerBanner = stickyHeader.createDiv({ cls: "mtg-detail-header-banner" });
-	if (group.coverImage) {
+	if (group.cover.image) {
 		const bannerBg = headerBanner.createDiv({ cls: "mtg-detail-banner-bg" });
-		bannerBg.style.backgroundImage = `url("${group.coverImage}")`;
+		bannerBg.style.backgroundImage = `url("${group.cover.image}")`;
 		headerBanner.createDiv({ cls: "mtg-detail-banner-scrim" });
-		// The title and its stats sit on the dark scrim: `.theme-light` has to know there is one (styles.css, `.has-cover`).
+		// The title and its stats sit on the dark scrim: `.mtg-scheme-light` has to know there is one (styles.css, `.has-cover`).
 		headerBanner.addClass("has-cover");
 	}
 
@@ -785,7 +797,7 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 	}
 	const { countsLine, valueLine } = renderDetailStats(
 		titleInfo,
-		`${group.cards.length} unique · ${group.totalQty} cards`,
+		`${formatCount(group.cards.length)} unique · ${formatCount(group.totalQty)} cards`,
 		formatMoney(group.totalValue, this.plugin.settings.priceCurrency)
 	);
 	renderPriceTrend(this.plugin, valueLine, group.cards, this.plugin.settings.priceCurrency);
@@ -1163,7 +1175,7 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 			const totalQty = fullGroupCards.reduce((s, c) => s + c.count, 0);
 			rightEl.createSpan({
 				cls: "mtg-group-header-count",
-				text: `${fullGroupCards.length} unique · ${totalQty} ${totalQty === 1 ? "card" : "cards"}`,
+				text: `${formatCount(fullGroupCards.length)} unique · ${formatCount(totalQty)} ${totalQty === 1 ? "card" : "cards"}`,
 			});
 			const chevronEl = rightEl.createDiv({ cls: "mtg-group-header-chevron" });
 			setIcon(chevronEl, "chevron-down");
@@ -1666,7 +1678,7 @@ export function renderCollectionBulkActionsBar(this: MTGCollectionView, containe
 
 	bar.createSpan({
 		cls: "mtg-bulk-actions-count",
-		text: `${this.selectedListCardIds.size} selected`,
+		text: `${formatCount(this.selectedListCardIds.size)} selected`,
 	});
 
 	// "Select all" / "Clear": selection utilities, not actions on the cards
@@ -1832,7 +1844,7 @@ export function renderCollectionBulkActionsBar(this: MTGCollectionView, containe
 		const commit = () => {
 			const count = this.selectedListCardIds.size;
 			this.plugin.bulkSetCollectionCardCount(selectedIds(), Number(input.value));
-			new Notice(`Quantity set to ${Math.max(1, Math.floor(Number(input.value)) || 1)} for ${count} card(s).`);
+			new Notice(`Quantity set to ${formatCount(Math.max(1, Math.floor(Number(input.value)) || 1))} for ${formatCount(count)} card(s).`);
 			this.render();
 		};
 		input.addEventListener("blur", commit);
@@ -1923,7 +1935,7 @@ export function renderCollectionBulkActionsBar(this: MTGCollectionView, containe
 			const count = this.selectedListCardIds.size;
 			this.plugin.bulkRemoveCollectionCards(selectedIds());
 			this.selectedListCardIds.clear();
-			new Notice(`Deleted ${count} card(s).`);
+			new Notice(`Deleted ${formatCount(count)} card(s).`);
 			this.render();
 		});
 		// No data mutation — a full this.render() is enough to rebuild everything
@@ -1991,7 +2003,7 @@ export function copyListTxt(this: MTGCollectionView, listId: string) {
 	const cardCount = this.plugin.settings.collection.filter((c) => c.listId === listId).length;
 	navigator.clipboard
 		.writeText(this.listTxtLines(listId))
-		.then(() => new Notice(`Copied ${cardCount} card(s) to clipboard.`))
+		.then(() => new Notice(`Copied ${formatCount(cardCount)} card(s) to clipboard.`))
 		.catch(() => new Notice("Could not copy to clipboard."));
 }
 
@@ -2023,7 +2035,7 @@ export function copyListSelectionTxt(this: MTGCollectionView) {
 	const count = this.selectedListCardIds.size;
 	navigator.clipboard
 		.writeText(this.listSelectionTxtLines())
-		.then(() => new Notice(`Copied ${count} card(s) to clipboard.`))
+		.then(() => new Notice(`Copied ${formatCount(count)} card(s) to clipboard.`))
 		.catch(() => new Notice("Could not copy to clipboard."));
 }
 
@@ -2031,28 +2043,31 @@ export function copyListSelectionTxt(this: MTGCollectionView) {
 // to be reusable as is by downloadZip (each list becomes an archive entry, see
 // renderListGalleryBulkActionsBar) without duplicating the header/columns a second
 // time.
+// The three exports (this one, the decks' and the wantlists') end with ScryfallId: it names the exact printing, so the
+// importers take the row as it is instead of searching Scryfall for it. Last, so the other columns keep their place.
 
 export function buildListCsvString(this: MTGCollectionView, cards: CollectionCard[]): string {
 	const header =
-		"Name,Set,SetCode,CollectorNumber,Rarity,Count,Finish,Language,Condition,PriceUsd,List,GradingCompany,GradingGrade,GradingLabel,CustomPrice\n";
+		"Name,Set,SetCode,CollectorNumber,Rarity,Count,Finish,Language,Condition,PriceUsd,List,GradingCompany,GradingGrade,GradingLabel,CustomPrice,ScryfallId\n";
 	const rows = cards
 		.map((c) =>
 			[
 				toCsvField(c.name),
 				toCsvField(c.setName),
-				c.setCode,
-				c.collectorNumber,
-				c.rarity,
+				toCsvField(c.setCode),
+				toCsvField(c.collectorNumber),
+				toCsvField(c.rarity),
 				c.count,
-				c.finish,
-				c.language,
-				c.condition,
-				c.priceUsd,
+				toCsvField(c.finish),
+				toCsvField(c.language),
+				toCsvField(c.condition),
+				toCsvField(c.priceUsd),
 				toCsvField(this.plugin.settings.lists.find((l) => l.id === c.listId)?.name ?? ""),
-				c.gradingCompany ?? "",
+				toCsvField(c.gradingCompany),
 				c.gradingGrade ?? "",
-				toCsvField(c.gradingLabel ?? ""),
-				toCsvField(c.customPrice ?? ""),
+				toCsvField(c.gradingLabel),
+				toCsvField(c.customPrice),
+				toCsvField(c.scryfallId),
 			].join(",")
 		)
 		.join("\n");
@@ -2063,10 +2078,6 @@ export function buildListCsvString(this: MTGCollectionView, cards: CollectionCar
 export function downloadListCsv(this: MTGCollectionView, cards: CollectionCard[], filename: string) {
 	this.downloadTextFile(this.buildListCsvString(cards), filename, "text/csv");
 }
-
-// Same format as buildListCsvString, without Language/Condition (a wantlist
-// card is not yet owned) — "Wantlist" rather than "List" as the last
-// column.
 
 export function listGroupsToTxtLines(this: MTGCollectionView, groups: ListGroup[]): string {
 	return groups

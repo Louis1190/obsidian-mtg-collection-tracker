@@ -10,6 +10,8 @@ import { RestoreBackupModal } from "./modals/restore-backup-modal";
 import { listBackups } from "./core/backup-files";
 import { backupFolderPath } from "./plugin/backup";
 import { cardRecognitionSettingRows } from "./card-recognition-entry";
+import { formatCount } from "./core/number-format";
+import { accentColorApplies, COLOR_SCHEME_LABELS, COLOR_THEME_LABELS, normalizeColorScheme, normalizeColorTheme } from "./ui/color-scheme";
 
 /* -------------------------------------------------------------------------- */
 /*  Settings tab                                                              */
@@ -72,7 +74,7 @@ interface Section {
 
 // A guide for the three descriptions that are completed at draw time (see Row.desc).
 const PRICE_REFRESH_DESC =
-	"Scryfall itself only updates prices about once a day, so refreshing more often than that gains nothing — it just re-downloads the same numbers.";
+	"Scryfall itself only updates prices about once a day, so refreshing more often than that gains nothing — it just re-downloads the same numbers. Price alerts are checked at each refresh.";
 const AUTO_BACKUP_DESC =
 	'Periodically writes the same file as "Export backup" above into a folder in your vault (see below), so you always have a recent copy without remembering to export manually.';
 
@@ -220,7 +222,7 @@ export class MTGCollectionSettingTab extends PluginSettingTab {
 						desc: "How many unique printings are tracked.",
 						aliases: ["cards", "count"],
 						render: (setting) => {
-							setting.setDesc(`You currently have ${plugin.settings.collection.length} unique printings tracked.`);
+							setting.setDesc(`You currently have ${formatCount(plugin.settings.collection.length)} unique printings tracked.`);
 						},
 					},
 				],
@@ -229,8 +231,48 @@ export class MTGCollectionSettingTab extends PluginSettingTab {
 				heading: "Interface",
 				rows: [
 					{
+						name: "Color scheme",
+						desc: "The light or dark look of this plugin's views and windows, on this device only. \"Same as Obsidian\" follows Obsidian's own setting (Settings, Appearance), which can itself follow your system. Light and Dark use Obsidian's default colours, whatever theme Obsidian is showing.",
+						aliases: ["theme", "dark", "light", "appearance", "mode", "system", "night"],
+						render: (setting) => {
+							setting.addDropdown((dropdown) =>
+								dropdown
+									.addOptions(COLOR_SCHEME_LABELS)
+									.setValue(normalizeColorScheme(plugin.settings.colorScheme))
+									.onChange(async (value) => {
+										plugin.settings.colorScheme = normalizeColorScheme(value);
+										await plugin.saveSettings();
+										plugin.refreshAppearance();
+									})
+							);
+						},
+					},
+					{
+						name: "Color theme",
+						desc: "A ready-made set of colours for this plugin's views and windows, on this device only. It comes in a dark and a light version: the Color scheme above decides which one you see. \"Default\" keeps Obsidian's colours and lets you pick your own accent color below; any other theme brings its own accent.",
+						aliases: ["palette", "skin", "grimoire", "style", "colour"],
+						render: (setting) => {
+							setting.addDropdown((dropdown) =>
+								dropdown
+									.addOptions(COLOR_THEME_LABELS)
+									.setValue(normalizeColorTheme(plugin.settings.colorTheme))
+									.onChange(async (value) => {
+										plugin.settings.colorTheme = normalizeColorTheme(value);
+										await plugin.saveSettings();
+										plugin.refreshAppearance();
+										// The "Accent color" row below is only there with the Default theme.
+										this.refreshVisibility();
+									})
+							);
+						},
+					},
+					{
 						name: "Accent color",
-						desc: 'Used for highlighted buttons and elements throughout the plugin (e.g. "+ Add cards").',
+						// A named color theme brings its own accent (ui/color-scheme.ts): the row is not offered, nor found by the settings search, while one is
+						// chosen. The value stays stored for when Default comes back.
+						visible: accentColorApplies,
+						searchable: accentColorApplies,
+						desc: 'Used for highlighted buttons and elements throughout the plugin (e.g. "+ Add cards"), with the Default color theme.',
 						aliases: ["colour", "theme", "purple"],
 						render: (setting) => {
 							setting
@@ -238,17 +280,17 @@ export class MTGCollectionSettingTab extends PluginSettingTab {
 									picker.setValue(plugin.settings.accentColor || "#7c3aed").onChange(async (value) => {
 										plugin.settings.accentColor = value;
 										await plugin.saveSettings();
-										plugin.refreshAccentColor();
+										plugin.refreshAppearance();
 									})
 								)
 								.addExtraButton((btn) =>
 									btn
 										.setIcon("rotate-ccw")
-										.setTooltip("Reset to theme color")
+										.setTooltip("Reset to Obsidian's accent color")
 										.onClick(async () => {
 											plugin.settings.accentColor = "";
 											await plugin.saveSettings();
-											plugin.refreshAccentColor();
+											plugin.refreshAppearance();
 											this.refreshContent();
 										})
 								);
@@ -434,8 +476,10 @@ export class MTGCollectionSettingTab extends PluginSettingTab {
 						desc: PRICE_REFRESH_DESC,
 						aliases: ["update", "scryfall", "interval"],
 						render: (setting) => {
-							const lastRefresh = plugin.settings.lastPriceRefresh;
-							const lastRefreshText = lastRefresh ? `Last refreshed: ${new Date(lastRefresh).toLocaleString()}.` : "Never refreshed yet.";
+							const lastRefresh = plugin.settings.lastDevicePriceRefresh;
+							const lastRefreshText = lastRefresh
+								? `Last refreshed on this device: ${new Date(lastRefresh).toLocaleString()}.`
+								: "Not refreshed on this device yet.";
 							setting.setDesc(`${PRICE_REFRESH_DESC} ${lastRefreshText}`);
 							setting
 								.addDropdown((dropdown) =>
@@ -467,7 +511,7 @@ export class MTGCollectionSettingTab extends PluginSettingTab {
 													new Notice(`Prices were just refreshed — try again in ~${minutes} min.`);
 													return;
 												}
-												new Notice(`Prices refreshed — ${result.updated} card(s) changed.`);
+												new Notice(`Prices refreshed — ${formatCount(result.updated)} card(s) changed.`);
 												// refreshAllPrices() doesn't re-render the open views (only
 												// maybeAutoRefreshPrices() does, afterwards): the old "Refresh Prices"
 												// button of the side menu took care of it itself, removed on 2026-09-26 —
@@ -559,7 +603,7 @@ export class MTGCollectionSettingTab extends PluginSettingTab {
 										"application/json"
 									);
 									new Notice(
-										`Backup exported — ${plugin.settings.collection.length} card(s), ${plugin.settings.decks.length} deck(s), ${plugin.settings.wantlist.length} wantlist item(s).`
+										`Backup exported — ${formatCount(plugin.settings.collection.length)} card(s), ${formatCount(plugin.settings.decks.length)} deck(s), ${formatCount(plugin.settings.wantlist.length)} wantlist item(s).`
 									);
 								})
 							);
@@ -612,7 +656,7 @@ export class MTGCollectionSettingTab extends PluginSettingTab {
 						desc: AUTO_BACKUP_DESC,
 						aliases: ["schedule", "daily", "weekly", "monthly"],
 						render: (setting) => {
-							const lastAutoBackup = plugin.settings.lastAutoBackup;
+							const lastAutoBackup = plugin.lastBackupHere();
 							const lastAutoBackupText = lastAutoBackup
 								? `Last backup: ${new Date(lastAutoBackup).toLocaleString()}.`
 								: "No automatic backup yet.";
@@ -747,6 +791,8 @@ export class MTGCollectionSettingTab extends PluginSettingTab {
 											// The curve of what that collection was worth goes with it (the confirmation says so). EMPTY, not
 											// deleted: a missing history invents no deletion in the sync, an empty one tombstones every day.
 											plugin.settings.valueHistory = [];
+											// The target prices are about those cards. Empty for the same reason.
+											plugin.settings.priceAlerts = [];
 											// Both Inboxes are guaranteed present once the plugin is loaded (the galleries
 											// no longer handle their absence): clearing everything must not break that.
 											plugin.ensureInboxList();

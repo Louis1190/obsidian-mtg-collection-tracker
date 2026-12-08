@@ -4,6 +4,7 @@ import { ListIcon } from "../core/data-model";
 import { CollectionCard, WantlistCard } from "../core/card-model";
 import { openPickerMenu } from "../ui/picker-menu";
 import { CopyCardModal } from "./copy-card-modal";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /* Building blocks of the main screen of the settings modals */
@@ -154,7 +155,7 @@ export function addMergeDuplicatesButton(
 				new Notice(`No duplicate cards found in this ${m.noun}.`);
 				return;
 			}
-			new Notice(`Merged ${merged} duplicate group(s) (${removed} card(s) removed).`);
+			new Notice(`Merged ${formatCount(merged)} duplicate group(s) (${formatCount(removed)} card(s) removed).`);
 			m.onMerged();
 		},
 	});

@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setAppearanceSource } from "./color-scheme";
+import { installFakeAppCss } from "../__tests__/fake-app-css";
 import { closeOpenPickerMenu, openPickerMenu } from "./picker-menu";
 
 // Obsidian's DOM helpers (createDiv, addClass) are not in jsdom: the two the menu uses. Obsidian installs them on every window,
@@ -265,5 +267,34 @@ describe("openPickerMenu keeping its menu in the window", () => {
 		expect(menu.classList.contains("mtg-picker-menu-in-window")).toBe(false);
 		expect(menu.style.top).toBe("390px");
 		expect(menu.style.getPropertyValue("--mtg-menu-below")).toBe("");
+	});
+});
+
+// The menu hangs on <body>, outside the view: it is its own scheme root, or a forced scheme would stop at the view's edge.
+describe("openPickerMenu and the colour scheme", () => {
+	afterEach(() => {
+		setAppearanceSource(null);
+		document.body.className = "";
+	});
+
+	it("is a scheme root of the forced scheme and carries the accent, whatever Obsidian shows", () => {
+		installFakeAppCss();
+		setAppearanceSource(() => ({ colorScheme: "dark", accentColor: "#e91e63" }));
+		document.body.className = "theme-light";
+		const { trigger } = windowWithTrigger();
+		openPickerMenu(trigger, items());
+		const menu = document.querySelector<HTMLElement>(".mtg-picker-menu")!;
+		expect(Array.from(menu.classList)).toEqual(expect.arrayContaining(["mtg-scheme-root", "mtg-scheme-dark", "mtg-palette-own"]));
+		expect(menu.style.getPropertyValue("--mtg-accent")).toBe("#e91e63");
+	});
+
+	it("follows Obsidian's own scheme with 'Same as Obsidian' and declares no palette", () => {
+		setAppearanceSource(() => ({ colorScheme: "auto" }));
+		document.body.className = "theme-dark";
+		const { trigger } = windowWithTrigger();
+		openPickerMenu(trigger, items());
+		const menu = document.querySelector<HTMLElement>(".mtg-picker-menu")!;
+		expect(menu.classList.contains("mtg-scheme-dark")).toBe(true);
+		expect(menu.classList.contains("mtg-palette-own")).toBe(false);
 	});
 });

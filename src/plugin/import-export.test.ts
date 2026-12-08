@@ -10,6 +10,13 @@ vi.mock("../api/scryfall", async (importOriginal) => ({
 	fetchScryfallCollection: vi.fn(),
 	sleep: vi.fn(async () => {}),
 }));
+// The ids of these tests are short names ("s1", "s-bolt") standing for Scryfall's UUIDs. The rule that tells an id from
+// anything else is the real one for every other value (see "a Scryfall id column holding something else").
+vi.mock("../core/card-model", async (importOriginal) => {
+	const real = await importOriginal<typeof import("../core/card-model")>();
+	const standIn = /^s(-[a-z]+|\d)$/;
+	return { ...real, parseScryfallIdValue: (v: string | undefined) => (v && standIn.test(v) ? v : real.parseScryfallIdValue(v)) };
+});
 
 import { fetchScryfallCollection, searchScryfall, sleep } from "../api/scryfall";
 import type { ScryfallCard } from "../api/scryfall";
@@ -333,9 +340,10 @@ describe("CSV into a collection (importCsv)", () => {
 		scryfallKnows({ s1: { set_name: "Alpha" }, s2: { set_name: "Magic 2010" } });
 		const p = plugin();
 		await p.importCsv(`${header}\n1,A,lea,1,,,,s1\n1,B,m10,2,,,,s2`, progress());
-		const alpha = p.settings.lists.find((l: Obj) => l.name === "Alpha")!;
+		// A list called "Alpha" is already there: the import makes its own beside it.
+		const alpha = p.settings.lists.find((l: Obj) => l.name === "Alpha (2)")!;
 		const m10 = p.settings.lists.find((l: Obj) => l.name === "Magic 2010")!;
-		expect(p.settings.lists).toHaveLength(2);
+		expect(p.settings.lists).toHaveLength(3);
 		expect(byScryfallId(p.settings.collection, "s1").listId).toBe(alpha.id);
 		expect(byScryfallId(p.settings.collection, "s2").listId).toBe(m10.id);
 	});
@@ -493,7 +501,7 @@ describe("CSV into a collection (importCsv)", () => {
 	it("a row shorter than the header, for a card Scryfall does not answer for, does not abort the import", async () => {
 		scryfallKnows(["s1"]);
 		const p = plugin();
-		const csv = "Name,Scryfall ID,Set Code\nBolt,s1,lea\nShort row,unknown-id";
+		const csv = "Name,Scryfall ID,Set Code\nBolt,s1,lea\nShort row,s-unknown";
 		await expect(p.importCsv(csv, progress(), "lA")).resolves.toMatchObject({ added: 2 });
 		expect(p.settings.collection.map((c: Obj) => [c.name, c.setCode])).toEqual([["Card s1", "lea"], ["Short row", ""]]);
 		expect(saves(p)).toBe(1);
@@ -501,7 +509,7 @@ describe("CSV into a collection (importCsv)", () => {
 
 	it("a missing cell is an empty cell for every text column, as if the row had been padded", async () => {
 		scryfallKnows([]);
-		const csv = "Name,Scryfall ID,Set Code,Set,Number,Rarity,Type Line,Mana Cost,Condition\nShort row,unknown-id";
+		const csv = "Name,Scryfall ID,Set Code,Set,Number,Rarity,Type Line,Mana Cost,Condition\nShort row,s-unknown";
 		const p = plugin();
 		await p.importCsv(csv, progress(), "lA");
 		expect(p.settings.collection[0]).toMatchObject({ name: "Short row", setCode: "", setName: "", collectorNumber: "", rarity: "", typeLine: "", manaCost: "", condition: "" });
@@ -522,7 +530,7 @@ describe("CSV into a collection (importCsv)", () => {
 
 	it("importWantlistCsv and importDeckCsv do not abort on a short row either", async () => {
 		scryfallKnows(["s1"]);
-		const csv = "Name,Scryfall ID,Set Code\nBolt,s1,lea\nShort row,unknown-id";
+		const csv = "Name,Scryfall ID,Set Code\nBolt,s1,lea\nShort row,s-unknown";
 		const w = plugin();
 		await expect(w.importWantlistCsv(csv, progress(), "wA")).resolves.toMatchObject({ added: 2 });
 		expect(w.settings.wantlist.map((c: Obj) => c.setCode)).toEqual(["lea", ""]);
@@ -534,7 +542,7 @@ describe("CSV into a collection (importCsv)", () => {
 	it("a row whose set-code cell is present is unchanged: still lower-cased and trimmed", async () => {
 		scryfallKnows([]);
 		const p = plugin();
-		await p.importCsv("Name,Scryfall ID,Set Code,Number\nBolt,unknown, LEA ,  161 ", progress(), "lA");
+		await p.importCsv("Name,Scryfall ID,Set Code,Number\nBolt,s-unknown, LEA ,  161 ", progress(), "lA");
 		expect(p.settings.collection[0]).toMatchObject({ setCode: "lea", collectorNumber: "161" });
 	});
 });
@@ -681,7 +689,7 @@ describe("the lists and the dates a CSV file names", () => {
 	describe("list names (importCsv without a target list)", () => {
 		const header = "Quantity,Card Name,Set Code,Number,Scryfall Id,List Name";
 
-		it("creates one list per List Name and files each card in its own, reusing a list that already has that name", async () => {
+		it("creates one new list per List Name and files each card in its own, numbering a name that is already taken", async () => {
 			scryfallKnows(["s1", "s2", "s3", "s4"]);
 			const p = plugin();
 			const csv = [
@@ -693,11 +701,64 @@ describe("the lists and the dates a CSV file names", () => {
 			].join("\n");
 			const r = await p.importCsv(csv, progress());
 			expect(r).toEqual({ added: 4, updated: 0, skipped: 0, lists: 3 });
-			expect(listsOf(p)).toEqual(["Alpha", "1994 - Fallen Empires", "1997 - Tempest"]);
+			expect(listsOf(p)).toEqual(["Alpha", "1994 - Fallen Empires", "1997 - Tempest", "Alpha (2)"]);
 			expect(byScryfallId(p.settings.collection, "s1").listId).toBe(listNamed(p, "1994 - Fallen Empires").id);
 			expect(byScryfallId(p.settings.collection, "s2").listId).toBe(listNamed(p, "1994 - Fallen Empires").id);
 			expect(byScryfallId(p.settings.collection, "s3").listId).toBe(listNamed(p, "1997 - Tempest").id);
-			expect(byScryfallId(p.settings.collection, "s4").listId).toBe("lA");
+			expect(byScryfallId(p.settings.collection, "s4").listId).toBe(listNamed(p, "Alpha (2)").id);
+		});
+
+		// The real case: a list exported, then imported from "+ New list", had its copies doubled.
+		it("never adds to a list that is already there, however many times a file is imported", async () => {
+			scryfallKnows(["s1"]);
+			const p = plugin();
+			const csv = "Name,Scryfall ID,Count,List\nBolt,s1,2,Alpha";
+			await p.importCsv(csv, progress(), "lA");
+			const r = await p.importCsv(csv, progress());
+			await p.importCsv(csv, progress());
+			expect(r).toEqual({ added: 1, updated: 0, skipped: 0, lists: 1 });
+			expect(listsOf(p)).toEqual(["Alpha", "Alpha (2)", "Alpha (3)"]);
+			expect(p.settings.collection.map((c: Obj) => c.count)).toEqual([2, 2, 2]);
+			expect(p.settings.collection.map((c: Obj) => c.listId)).toEqual(["lA", listNamed(p, "Alpha (2)").id, listNamed(p, "Alpha (3)").id]);
+		});
+
+		it("files every card in the one list asked for, whatever the file names, numbering its name when taken", async () => {
+			scryfallKnows(["s1", "s2", "s3"]);
+			const p = plugin();
+			const csv = "Name,Scryfall ID,List\nA,s1,Mine\nB,s2,Elsewhere\nC,s3,";
+			const r = await p.importCsv(csv, progress(), undefined, { name: "Burn" });
+			expect(r).toEqual({ added: 3, updated: 0, skipped: 0, lists: 1 });
+			expect(listsOf(p)).toEqual(["Alpha", "Burn"]);
+			expect(p.settings.collection.map((c: Obj) => c.listId)).toEqual(Array(3).fill(listNamed(p, "Burn").id));
+			await p.importCsv(csv, progress(), undefined, { name: "Alpha" });
+			expect(listsOf(p)).toEqual(["Alpha", "Burn", "Alpha (2)"]);
+			expect(p.settings.collection.filter((c: Obj) => c.listId === "lA")).toEqual([]);
+		});
+
+		it("links the list asked for to the chosen set, with its symbol as icon", async () => {
+			scryfallKnows(["s1"]);
+			const p = plugin();
+			await p.importCsv("Name,Scryfall ID\nA,s1", progress(), undefined, { name: "Duskmourn", linkedSet: { code: "dsk", name: "Duskmourn", includeVariants: true } });
+			expect(listNamed(p, "Duskmourn").linkedSet).toEqual({ code: "dsk", name: "Duskmourn", includeVariants: true });
+			expect(listNamed(p, "Duskmourn").listIcon).toEqual({ kind: "set", value: "dsk" });
+		});
+
+		it("makes no list when no card of the file is found", async () => {
+			scryfallKnows([]);
+			const p = plugin();
+			await p.importCsv("Name,Set Code\nNope,xxx", progress(), undefined, { name: "Burn" });
+			expect(listsOf(p)).toEqual(["Alpha"]);
+		});
+
+		it("keeps apart two names of one file, even when numbering one gives the other", async () => {
+			scryfallKnows(["s1", "s2", "s3"]);
+			const p = plugin();
+			const r = await p.importCsv("Name,Scryfall ID,List\nA,s1,Alpha\nB,s2,Alpha (2)\nC,s3,Alpha", progress());
+			expect(r.lists).toBe(2);
+			expect(listsOf(p)).toEqual(["Alpha", "Alpha (2)", "Alpha (2) (2)"]);
+			expect(byScryfallId(p.settings.collection, "s1").listId).toBe(listNamed(p, "Alpha (2)").id);
+			expect(byScryfallId(p.settings.collection, "s2").listId).toBe(listNamed(p, "Alpha (2) (2)").id);
+			expect(byScryfallId(p.settings.collection, "s3").listId).toBe(listNamed(p, "Alpha (2)").id);
 		});
 
 		it("files a row with an empty List Name in a list named after its set, like a file with no list column", async () => {
@@ -717,12 +778,13 @@ describe("the lists and the dates a CSV file names", () => {
 			expect(p.settings.collection[0].listId).toBe(listNamed(p, "Mine").id);
 		});
 
-		it("puts the cards of a list named 'Inbox' in the Inbox that exists, never in a second list of that name", async () => {
+		it("leaves the Inbox alone too: a list the file calls 'Inbox' becomes an ordinary list beside it", async () => {
 			scryfallKnows(["s1"]);
 			const p = plugin({ lists: [{ id: "lA", name: "Alpha", dateCreated: 1 }, { id: "ib", name: "Inbox", isInbox: true, dateCreated: 1 }] });
 			await p.importCsv("Name,Scryfall ID,List\nBolt,s1,Inbox", progress());
-			expect(p.settings.lists).toHaveLength(2);
-			expect(p.settings.collection[0].listId).toBe("ib");
+			expect(listsOf(p)).toEqual(["Alpha", "Inbox", "Inbox (2)"]);
+			expect(listNamed(p, "Inbox (2)").isInbox).toBeUndefined();
+			expect(p.settings.collection[0].listId).toBe(listNamed(p, "Inbox (2)").id);
 		});
 
 		it("with a target list, every card goes to it whatever the file says: no list is created and no list count is given", async () => {
@@ -817,5 +879,51 @@ describe("saved search filters", () => {
 		expect(p.settings.savedSearchFilters).toEqual([b]);
 		p.deleteSearchFilter("unknown");
 		expect(p.settings.savedSearchFilters).toEqual([b]);
+	});
+});
+
+// The CSV files of the plugin carry the grading: a row of the file only joins a row of the list graded the same way.
+describe("a graded row of a CSV file", () => {
+	it("stays graded when the list holds an ungraded copy of that card", async () => {
+		scryfallKnows(["s1"]);
+		const p = plugin({ collection: [colCard({ id: "r", scryfallId: "s1", listId: "lA" })] });
+		await p.importCsv("Quantity,Name,ScryfallId,Finish,Language,Condition,GradingCompany,GradingGrade\n1,Bolt,s1,regular,en,NM,PSA,10", progress(), "lA");
+		const graded = p.settings.collection.filter((c: Obj) => c.gradingCompany === "PSA");
+		expect(graded.reduce((n: number, c: Obj) => n + c.count, 0)).toBe(1);
+	});
+
+	it("is not joined by a line of a decklist, which names a plain copy", async () => {
+		searchKnows({ "lightning bolt": "s-bolt" });
+		scryfallKnows(["s-bolt"]);
+		const slab = colCard({ id: "g", scryfallId: "s-bolt", listId: "lA", language: "", condition: "", gradingGrade: 10 });
+		const p = plugin({ collection: [slab] });
+		await p.importDecklistToList("lA", "3 Lightning Bolt", progress());
+		expect(p.settings.collection.map((c: Obj) => c.count)).toEqual([1, 3]);
+	});
+});
+
+// One value that is no id, in a batch of 75, made Scryfall refuse them all, and it stayed in the data (until 2026-12-08).
+describe("a Scryfall id column holding something else", () => {
+	const csv = (id: string) => `Quantity,Name,ScryfallId\n1,Bolt,${id}`;
+
+	it.each([
+		["a list", (p: TestPlugin) => p.importCsv(csv("N/A"), progress(), "lA"), (p: TestPlugin): Obj[] => p.settings.collection],
+		["a wantlist", (p: TestPlugin) => p.importWantlistCsv(csv("N/A"), progress(), "wA"), (p: TestPlugin): Obj[] => p.settings.wantlist],
+		["a deck", (p: TestPlugin) => p.importDeckCsv("d1", csv("N/A"), progress()), deckCards],
+	])("looks the card up by its name instead of keeping the value, for %s", async (_what, run, rows) => {
+		searchKnows({ bolt: "s-bolt" });
+		scryfallKnows(["s-bolt"]);
+		const p = plugin();
+		await run(p);
+		expect(rows(p).map((c) => c.scryfallId)).toEqual(["s-bolt"]);
+	});
+
+	it("keeps a real id without searching, in lower case as Scryfall writes it", async () => {
+		const id = "abcdef12-3456-789a-bcde-f0123456789a";
+		scryfallKnows([id]);
+		const p = plugin();
+		await p.importCsv(csv(id.toUpperCase()), progress(), "lA");
+		expect(p.settings.collection.map((c: Obj) => c.scryfallId)).toEqual([id]);
+		expect(searchMock).not.toHaveBeenCalled();
 	});
 });

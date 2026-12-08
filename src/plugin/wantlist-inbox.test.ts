@@ -45,6 +45,7 @@ function fakePlugin() {
 	(self as any).createWantlistSilent = createWantlistSilent;
 	(self as any).findWantlistDuplicateGroups = findWantlistDuplicateGroups;
 	(self as any).mergeWantlistDuplicateGroup = mergeWantlistDuplicateGroup;
+	(self as any).dropListAlerts = vi.fn(); // tested in price-alerts.test.ts
 	return self;
 }
 

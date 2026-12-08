@@ -2,6 +2,9 @@ import {
 	Finish,
 	GradingCompany,
 	CollectionCard,
+	pictureKey,
+	copyMarkKey,
+	NO_COPY_MARK,
 } from "../core/card-model";
 import {
 	ScryfallCard,
@@ -17,6 +20,7 @@ import {
 } from "../core/data-model";
 import { AddCardOptions } from "../modals/shared-search-ui";
 import type MTGCollectionPlugin from "../plugin";
+import { cardColors, cardManaCost } from "../core/card-faces";
 
 /* -------------------------------------------------------------------------- */
 /*  My Collection: card + list mutations (add/remove/bulk-*, list CRUD,
@@ -34,10 +38,16 @@ export function createListSilent(this: MTGCollectionPlugin, name: string): Colle
 // mana value, release date) don't have this information: we fetch it in a
 // handful of grouped requests to Scryfall.
 
-export function getOrCreateListByName(this: MTGCollectionPlugin, name: string): CollectionList {
-	const existing = this.settings.lists.find((l) => l.name === name);
-	if (existing) return existing;
-	return this.createListSilent(name || "Unsorted");
+// A new list called `name`, or "name (2)", "(3)"… when a list already has it: what an import started from "+ New list"
+// files into, so that it never adds to what the person already has.
+export function createListWithFreeName(this: MTGCollectionPlugin, name: string, linkedSet?: LinkedSet): CollectionList {
+	const base = name || "Unsorted";
+	const taken = new Set(this.settings.lists.map((l) => l.name));
+	let free = base;
+	for (let n = 2; taken.has(free); n++) free = `${base} (${n})`;
+	const list = this.createListSilent(free);
+	if (linkedSet) applyLinkedSet(list, linkedSet);
+	return list;
 }
 
 
@@ -54,7 +64,9 @@ export function addCardToCollection(this: MTGCollectionPlugin,
 			c.listId === listId &&
 			c.finish === options.finish &&
 			c.language === options.language &&
-			c.condition === options.condition
+			c.condition === options.condition &&
+			// The copy added is a plain one: it never joins a graded row.
+			copyMarkKey(c) === NO_COPY_MARK
 	);
 	if (existing) {
 		existing.count += 1;
@@ -73,11 +85,11 @@ export function addCardToCollection(this: MTGCollectionPlugin,
 			setName: card.set_name,
 			collectorNumber: card.collector_number,
 			rarity: card.rarity,
-			manaCost: card.mana_cost ?? "",
+			manaCost: cardManaCost(card) ?? "",
 			manaValue: card.cmc ?? 0,
 			typeLine: card.type_line,
 			artist: card.artist ?? "",
-			colors: card.colors ?? [],
+			colors: cardColors(card),
 			keywords: card.keywords ?? [],
 			releasedAt: card.released_at ?? "",
 			imageUrl: getImageUrl(card),
@@ -153,7 +165,9 @@ export function undoAddToCollection(this: MTGCollectionPlugin,
 			c.listId === listId &&
 			c.finish === options.finish &&
 			c.language === options.language &&
-			c.condition === options.condition
+			c.condition === options.condition &&
+			// An undo takes back a plain copy, never a graded one.
+			copyMarkKey(c) === NO_COPY_MARK
 	);
 	if (!row) return undefined;
 	if (row.count - delta <= 0) {
@@ -188,8 +202,10 @@ export function setCollectionCardCondition(this: MTGCollectionPlugin, rowId: str
 export function setCollectionCardFinish(this: MTGCollectionPlugin, rowId: string, finish: Finish) {
 	const card = this.settings.collection.find((c) => c.id === rowId);
 	if (!card) return;
+	const from = { scryfallId: card.scryfallId, finish: card.finish };
 	card.finish = finish;
 	card.dateModified = Date.now();
+	this.followPriceAlerts("above", [{ from, row: card }]);
 	void this.saveSettings();
 }
 
@@ -240,17 +256,18 @@ export function setCollectionCardCount(this: MTGCollectionPlugin, rowId: string,
 export function changeCollectionCardPrinting(this: MTGCollectionPlugin, rowId: string, scry: ScryfallCard) {
 	const card = this.settings.collection.find((c) => c.id === rowId);
 	if (!card) return;
+	const from = { scryfallId: card.scryfallId, finish: card.finish };
 	card.scryfallId = scry.id;
 	card.name = scry.name;
 	card.setCode = scry.set;
 	card.setName = scry.set_name;
 	card.collectorNumber = scry.collector_number;
 	card.rarity = scry.rarity;
-	card.manaCost = scry.mana_cost ?? "";
+	card.manaCost = cardManaCost(scry) ?? "";
 	card.manaValue = scry.cmc ?? 0;
 	card.typeLine = scry.type_line;
 	card.artist = scry.artist ?? "";
-	card.colors = scry.colors ?? [];
+	card.colors = cardColors(scry);
 	card.keywords = scry.keywords ?? [];
 	card.releasedAt = scry.released_at ?? "";
 	card.imageUrl = getImageUrl(scry);
@@ -266,12 +283,16 @@ export function changeCollectionCardPrinting(this: MTGCollectionPlugin, rowId: s
 	card.frameEffects = scry.frame_effects ?? [];
 	card.oracleText = buildCardTextInfo(scry).oracleText;
 	card.dateModified = Date.now();
+	this.followPriceAlerts("above", [{ from, row: card }]);
+	// A cover follows its copy to the new printing: so does the picture kept for it.
+	const list = this.settings.lists.find((l) => l.id === card.listId);
+	if (list?.coverCardId === card.id) list.coverPicture = pictureKey(card);
 	void this.saveSettings();
 }
 
 
 // Spots strictly identical entries (same Scryfall card, same list, same foil
-// status, same language, same condition) without modifying anything — see
+// status, same language, same condition, same grade and custom price) without modifying anything — see
 // mergeListDuplicateGroup for the merge itself. Can happen e.g. after a set
 // change that makes two cards converge on the exact same printing within a
 // same list. Each returned group is sorted by date added (the oldest first,
@@ -280,7 +301,7 @@ export function changeCollectionCardPrinting(this: MTGCollectionPlugin, rowId: s
 export function findListDuplicateGroups(this: MTGCollectionPlugin): CollectionCard[][] {
 	const groups = new Map<string, CollectionCard[]>();
 	this.settings.collection.forEach((c) => {
-		const key = `${c.scryfallId}|${c.listId}|${c.finish}|${c.language}|${c.condition}`;
+		const key = `${c.scryfallId}|${c.listId}|${c.finish}|${c.language}|${c.condition}|${copyMarkKey(c)}`;
 		if (!groups.has(key)) groups.set(key, []);
 		groups.get(key)!.push(c);
 	});
@@ -377,12 +398,16 @@ export function bulkSetCollectionCardLanguage(this: MTGCollectionPlugin, ids: st
 export function bulkSetCollectionCardFinish(this: MTGCollectionPlugin, ids: string[], finish: Finish) {
 	const idSet = new Set(ids);
 	const now = Date.now();
+	const changes: Parameters<MTGCollectionPlugin["followPriceAlerts"]>[1][number][] = [];
 	this.settings.collection.forEach((c) => {
 		if (idSet.has(c.id)) {
+			changes.push({ from: { scryfallId: c.scryfallId, finish: c.finish }, row: c });
 			c.finish = finish;
 			c.dateModified = now;
 		}
 	});
+	// After the whole change: an alert stays behind while any row still has the old finish.
+	this.followPriceAlerts("above", changes);
 	void this.saveSettings();
 }
 
@@ -423,6 +448,7 @@ export function deleteList(this: MTGCollectionPlugin, listId: string) {
 	this.settings.collection = this.settings.collection.filter(
 		(c) => c.listId !== listId
 	);
+	this.dropListAlerts("above", [listId]);
 	void this.saveSettings();
 }
 
@@ -439,16 +465,21 @@ export function clearList(this: MTGCollectionPlugin, listId: string) {
 }
 
 // Sets (or clears, cardId undefined) a list's cover image — see
-// CollectionList.coverCardId/resolveCoverImage (core/price.ts) for the
+// CollectionList.coverCardId/resolveCover (core/price.ts) for the
 // resolution on the display side. Doesn't validate that cardId really
 // belongs to this list: ListSettingsModal only offers cards from the list
-// itself, and resolveCoverImage silently falls back to the automatic
-// choice if the id no longer matches anything anyway.
+// itself, and an id that matches nothing is answered by another copy of the
+// kept picture, else by the automatic choice, anyway.
 
 export function setListCoverCard(this: MTGCollectionPlugin, listId: string, cardId: string | undefined) {
 	const list = this.settings.lists.find((l) => l.id === listId);
 	if (!list) return;
 	list.coverCardId = cardId;
+	// The picture too, so that the cover outlives this copy (findCoverCard, core/price.ts). `delete`: the sync carries
+	// the absence of the field.
+	const card = this.settings.collection.find((c) => c.id === cardId);
+	if (!cardId) delete list.coverPicture;
+	else if (card) list.coverPicture = pictureKey(card);
 	void this.saveSettings();
 }
 
@@ -519,6 +550,7 @@ export function bulkDeleteLists(this: MTGCollectionPlugin, listIds: string[]) {
 	const idSet = new Set(listIds.filter((id) => id !== inboxId));
 	this.settings.lists = this.settings.lists.filter((l) => !idSet.has(l.id));
 	this.settings.collection = this.settings.collection.filter((c) => !idSet.has(c.listId));
+	this.dropListAlerts("above", [...idSet]);
 	void this.saveSettings();
 }
 
@@ -553,6 +585,8 @@ export function mergeLists(this: MTGCollectionPlugin, listIds: string[], name: s
 		if (idSet.has(c.listId)) c.listId = newList.id;
 	});
 	this.settings.lists = this.settings.lists.filter((l) => !idSet.has(l.id));
+	// A target on one list's total says nothing about the merged one.
+	this.dropListAlerts("above", [...idSet]);
 	this.findListDuplicateGroups()
 		.filter((g) => g[0].listId === newList.id)
 		.forEach((g) => this.mergeListDuplicateGroup(g));
@@ -587,7 +621,8 @@ export function copyCollectionCardToList(this: MTGCollectionPlugin, cardId: stri
 			c.listId === targetListId &&
 			c.finish === card.finish &&
 			c.language === card.language &&
-			c.condition === card.condition
+			c.condition === card.condition &&
+			copyMarkKey(c) === copyMarkKey(card)
 	);
 	if (existing) {
 		existing.count += card.count;

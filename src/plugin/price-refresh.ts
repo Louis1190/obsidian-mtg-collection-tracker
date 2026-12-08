@@ -14,7 +14,7 @@ export async function refreshAllPrices(this: MTGCollectionPlugin,
 	options: { respectCooldown?: boolean } = {}
 ): Promise<{ updated: number; skipped?: boolean; retryInMs?: number }> {
 	if (options.respectCooldown) {
-		const elapsed = Date.now() - this.settings.lastPriceRefresh;
+		const elapsed = Date.now() - this.settings.lastDevicePriceRefresh;
 		if (elapsed < MANUAL_REFRESH_COOLDOWN_MS) {
 			return {
 				updated: 0,
@@ -39,6 +39,9 @@ export async function refreshAllPrices(this: MTGCollectionPlugin,
 	if (uniqueIds.length === 0) return { updated: 0 };
 
 	const priceMap = await fetchScryfallCollection(uniqueIds, onProgress);
+	// An outage or "too many requests": the fetch answers an HTTP error with nothing. That is no refresh: no date moves, so
+	// the next check tries again, and the button says so.
+	if (priceMap.size === 0) throw new Error("Scryfall sent no prices. Try again in a moment.");
 	let updated = 0;
 	const applyPrices = (c: PricedCard & { scryfallId: string }) => {
 		const scry = priceMap.get(c.scryfallId);
@@ -66,8 +69,11 @@ export async function refreshAllPrices(this: MTGCollectionPlugin,
 		c.priceUsdEtched = newUsdEtched;
 		c.priceEurEtched = newEurEtched;
 	};
+	// Read before and after the new prices: a list with a target is told only when prices took its total there.
+	const measureListTotals = this.watchListTotals();
 	this.settings.collection.forEach(applyPrices);
 	this.settings.wantlist.forEach(applyPrices);
+	const listMoves = measureListTotals();
 	// DeckCard isn't assigned directly via applyPrices above: its 6 fields are
 	// optional (see its own comment, data-model.ts), so don't structurally
 	// satisfy PricedCard (which requires them non-optional) — same values,
@@ -99,22 +105,33 @@ export async function refreshAllPrices(this: MTGCollectionPlugin,
 		c.priceEurEtched = newEurEtched;
 	});
 
-	this.settings.lastPriceRefresh = Date.now();
+	const now = Date.now();
+	this.settings.lastPriceRefresh = now;
+	this.settings.lastDevicePriceRefresh = now;
 	// The day's point of the value history, from the prices just applied (saved by the line below, once).
 	this.recordCollectionValue();
 	await this.saveSettings();
+	// The new prices are what the target prices are compared with.
+	this.announcePriceAlerts(listMoves);
 	return { updated };
 }
 // Checks whether the configured delay (Settings > Interface) has elapsed
-// since the last refresh, and launches an update in the background if
-// needed. "0" disables the feature entirely.
+// since this device's own last refresh, and launches an update in the
+// background if needed. "0" disables the feature entirely.
 
 export async function maybeAutoRefreshPrices(this: MTGCollectionPlugin) {
 	const hours = this.settings.priceRefreshIntervalHours;
 	if (hours <= 0) return;
-	const elapsedMs = Date.now() - this.settings.lastPriceRefresh;
+	const elapsedMs = Date.now() - this.settings.lastDevicePriceRefresh;
 	if (elapsedMs < hours * 60 * 60 * 1000) return;
-	await this.refreshAllPrices();
+	try {
+		await this.refreshAllPrices();
+	} catch (e) {
+		// Offline or Scryfall not answering, most of the time. Nothing was changed and no date moved, so the next hourly
+		// check tries again; letting the error out would also stop the startup passes that wait for this one.
+		console.warn("MTG Collection Tracker: automatic price refresh skipped (network unavailable?), will retry.", e);
+		return;
+	}
 	this.app.workspace.getLeavesOfType(VIEW_TYPE_MTG_COLLECTION).forEach((leaf) => {
 		if (leaf.view instanceof MTGCollectionView) leaf.view.render();
 	});

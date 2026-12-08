@@ -1,5 +1,4 @@
-
-
+import { applyAppearance } from "./color-scheme";
 // Small lightweight context menu, anchored under the clicked element, with
 // no visible button around the trigger (language flag, condition stars...).
 // Anchor of the currently open picker (if any): makes it possible to detect
@@ -46,6 +45,7 @@ export function openPickerMenu(
 	openPickerAnchorEl = anchor;
 
 	const menu = doc.body.createDiv({ cls: "mtg-picker-menu" });
+	applyAppearance(menu);
 	if (options?.menuClass) menu.addClass(options.menuClass);
 	if (options?.keepInWindow) menu.addClass("mtg-picker-menu-in-window");
 	if (options?.matchAnchorWidth) menu.addClass("is-match-anchor-width");

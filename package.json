@@ -1,6 +1,6 @@
 {
 	"name": "mtg-collection-tracker",
-	"version": "1.0.729",
+	"version": "1.0.780",
 	"description": "MTG Collection Tracker Obsidian plugin",
 	"author": "Louis",
 	"license": "MIT",
@@ -23,5 +23,8 @@
 		"tesseract.js-core": "5.1.1",
 		"typescript": "^5.5.0",
 		"vitest": "^4.1.10"
+	},
+	"overrides": {
+		"eslint-plugin-n": "^17.24.0"
 	}
 }

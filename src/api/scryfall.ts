@@ -9,6 +9,7 @@ import {
 	withPrintLanguage,
 } from "../core/foreign-print";
 import { pictureUrls, savedPictureUris, type ScryfallImageUris } from "../core/scryfall-images";
+import { isScryfallId } from "../core/card-model";
 
 /* -------------------------------------------------------------------------- */
 /*  Scryfall API helpers                                                      */
@@ -29,6 +30,8 @@ export interface ScryfallSetSummary {
 
 export interface ScryfallCard {
 	id: string;
+	/** the id of the card itself, the same on every printing; counts the different cards of a search (core/results-count.ts) */
+	oracle_id?: string;
 	name: string;
 	set: string;
 	set_name: string;
@@ -946,10 +949,12 @@ export function parseCsv(text: string): string[][] {
 // columns exported here come from Scryfall (never a risk), but "Custom
 // Price"/"Grading Label" are freely typed text — an apostrophe prefix (the
 // standard OWASP/GitHub convention for this problem) neutralizes the formula
-// while staying invisible when displayed in a spreadsheet.
+// while staying invisible when displayed in a spreadsheet. Every TEXT column of
+// an export goes through it, not only the typed ones: any stored text can come
+// from a file the plugin did not write. A field a card lacks is an empty cell.
 const CSV_FORMULA_TRIGGER = /^[=+\-@\t\r]/;
-export function toCsvField(value: string): string {
-	const escaped = value.replace(/"/g, '""');
+export function toCsvField(value: string | undefined): string {
+	const escaped = String(value ?? "").replace(/"/g, '""');
 	const defanged = CSV_FORMULA_TRIGGER.test(escaped) ? `'${escaped}` : escaped;
 	return `"${defanged}"`;
 }
@@ -978,17 +983,25 @@ export async function fetchScryfallCollection(
 ): Promise<Map<string, ScryfallCard>> {
 	const map = new Map<string, ScryfallCard>();
 	const chunks = chunk(ids, 75);
-	for (let i = 0; i < chunks.length; i++) {
-		onProgress?.(`Fetching card data… batch ${i + 1}/${chunks.length}`);
-		const res = await requestScryfall({
+	const ask = (batch: string[]) =>
+		requestScryfall({
 			url: "https://api.scryfall.com/cards/collection",
 			method: "POST",
 			headers: { ...SCRYFALL_HEADERS, "Content-Type": "application/json" },
 			body: JSON.stringify({
-				identifiers: chunks[i].map((id) => ({ id })),
+				identifiers: batch.map((id) => ({ id })),
 			}),
 			throw: false,
 		});
+	for (let i = 0; i < chunks.length; i++) {
+		onProgress?.(`Fetching card data… batch ${i + 1}/${chunks.length}`);
+		let res = await ask(chunks[i]);
+		// One id that is not a UUID makes Scryfall refuse the whole batch, and an older import may have kept one: ask
+		// again without it, so that the other cards still get their picture and their price.
+		if (res.status === 400) {
+			const usable = chunks[i].filter(isScryfallId);
+			if (usable.length > 0 && usable.length < chunks[i].length) res = await ask(usable);
+		}
 		const chunkMap = new Map<string, ScryfallCard>();
 		if (res.status === 200) {
 			const data = res.json as { data: ScryfallCard[] };

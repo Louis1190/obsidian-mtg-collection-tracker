@@ -1,9 +1,26 @@
 import { setIcon, Notice } from "obsidian";
 import type { MTGCollectionView } from "../view";
-import { cardValue, effectiveFinish, formatCardPrice, formatMoney, formatSignedMoney, toDeckPricedCard } from "../core/price";
-import { finishHasFoilLook } from "../core/card-model";
+import {
+	cardValue,
+	effectiveFinish,
+	formatCardPrice,
+	formatMoney,
+	formatSignedMoney,
+	getCardPriceNumber,
+	NO_COVER,
+	toDeckPricedCard,
+} from "../core/price";
+import { finishHasFoilLook, getFinishLabel, type Finish } from "../core/card-model";
 import { openPickerMenu } from "../ui/picker-menu";
 import type { CollectionCard, WantlistCard } from "../core/card-model";
+import {
+	findCardIdentity,
+	type CardIdentity,
+	type ListAlertEntry,
+	type PriceAlert,
+	type ReachedPriceAlert,
+	type StoredPriceAlert,
+} from "../core/price-alerts";
 import type { CardbaseMover, CardbaseMoverPeriod, CardbaseVendor } from "../api/cardbase";
 import { CARDBASE_VENDOR_LABELS, CARDBASE_FINISH_LABELS } from "../api/cardbase";
 import { convertUsdEur } from "../api/frankfurter";
@@ -46,6 +63,9 @@ import {
 	type ValuePeriod,
 } from "../core/value-history";
 import { renderValueHistoryChart } from "../ui/value-history-chart";
+import { addCoverCopyright, addCoverCredit, COVER_ART_CLASS } from "../ui/cover-credit";
+import { setAlertCover } from "../ui/price-alert-cover";
+import { formatCount, groupThousands } from "../core/number-format";
 
 
 // 8 = two pages of 4 on a wide block, four pages of 2 on a narrow one (renderHomeRecentCarousel):
@@ -56,6 +76,10 @@ const HOME_RECENT_CARDS_LIMIT = 8;
 // for which the Scryfall snapshots are fetched right away (see loadAndDraw).
 const HOME_MOVERS_COLLAPSED_LIMIT = 5;
 const HOME_MOVERS_EXPANDED_LIMIT = 20;
+// Reached price alerts shown before "Show all": a full last line in one, two and three columns.
+const HOME_ALERTS_COLLAPSED_LIMIT = 6;
+// How long "Show all" and "Show less" take: the transitions of this block in styles.css say the same.
+const HOME_ALERTS_MOTION_MS = 300;
 
 // The vendors the picker offers. cardbase also documents Cardsphere, which never returned a single row (checked live, 2026-09-23) and which our
 // own files do not carry: it is not offered (a value saved in settings that is not in this list simply falls back to "All vendors").
@@ -79,11 +103,13 @@ interface HomeBlockOptions {
 	cls?: string;
 }
 
+const HOME_ACCENT_BLOCK_CLS = "mtg-home-block-accent";
+
 function makeHomeBlock(container: HTMLElement, icon: string, title: string, opts: HomeBlockOptions = {}): HTMLElement {
 	const block = container.createDiv({ cls: opts.cls ? `mtg-home-block ${opts.cls}` : "mtg-home-block" });
 	const header = block.createDiv({ cls: "mtg-home-block-header" });
 	setIcon(header.createDiv({ cls: "mtg-home-block-header-icon" }), icon);
-	header.createSpan({ text: title });
+	header.createSpan({ cls: "mtg-home-block-title", text: title });
 	if (opts.action) {
 		const btn = header.createEl("button", {
 			cls: "mtg-search-add-btn mtg-home-block-action",
@@ -94,14 +120,14 @@ function makeHomeBlock(container: HTMLElement, icon: string, title: string, opts
 	return block.createDiv({ cls: "mtg-home-block-body" });
 }
 
-// A section heading (Overview / Recently Added / Market Trend) above its
+// A section heading (Overview / Recently Added / Market trends) above its
 // own mini-grid of blocks — same grid mechanism as before (`mtg-home-grid`,
 // reused rather than a separate variant: a section with a single block,
-// like Market Trend, just stretches that one child full-width, no special
+// like Market trends, just stretches that one child full-width, no special
 // case needed). Same reasoning as makeHomeBlock: no view/plugin state,
 // stays a plain local function. `equalHeights` makes the section's blocks
 // share one height while they sit side by side (styles.css,
-// .mtg-home-section-equal): "heights" and nothing else (Insights), or "fill",
+// .mtg-home-section-equal): "heights" and nothing else (Recently added, Insights), or "fill",
 // which also has each block's body fill it and its button sit at the bottom
 // (Overview, .mtg-home-section-fill). `fullWidthOnNarrowTablet` gives each block the whole width on a tablet too narrow
 // for two (an iPad in portrait; styles.css, .mtg-home-section-wide-blocks).
@@ -118,13 +144,14 @@ export function renderHomeSection(this: MTGCollectionView) {
 	const container = this.bodyEl.createDiv({ cls: "mtg-home" });
 	container.createEl("h3", { text: "Home", cls: "mtg-detail-title mtg-home-title" });
 
+	// First, and only when there is something to tell.
+	this.renderHomePriceAlerts(container);
 	this.renderHomeOverview(container);
 
-	// One shared "Recently Added" section for both carousels — each block
-	// still built by the same renderHomeRecentCarousel (see its own
-	// comment below), just handed this section's grid instead of a
-	// top-level one now that Home has 3 named sections, not one flat grid.
-	const recentGrid = makeHomeSection(container, "Recently added", undefined, true);
+	const recentGrid = makeHomeSection(container, "Recently added", "heights", true);
+	// Rows as tall as their own content: where the two are stacked above the 576px step (an iPad in portrait), the equal
+	// rows of "heights" alone would stretch an empty block to the full one under or over it.
+	recentGrid.addClass("mtg-home-halves");
 	this.renderHomeRecentCarousel(recentGrid, {
 		icon: "layers",
 		title: "Collection",
@@ -155,8 +182,10 @@ export function renderHomeSection(this: MTGCollectionView) {
 	this.renderHomeRecentCarousel(insightsGrid, {
 		icon: "trophy",
 		title: "Top value",
+		// Ranked by the price of ONE copy, the figure the tile shows. Ranked by the row's total (price × copies), a stack
+		// of basic lands came first and the order looked wrong: $7.35 before $10.00.
 		cards: [...this.plugin.settings.collection]
-			.sort((a, b) => cardValue(b, currency) - cardValue(a, currency))
+			.sort((a, b) => getCardPriceNumber(b, currency) - getCardPriceNumber(a, currency))
 			.slice(0, HOME_RECENT_CARDS_LIMIT),
 		onOpenCard: (id) => this.openCollectionCardDetailById(id),
 		emptyText: "No priced cards in your collection yet.",
@@ -165,6 +194,362 @@ export function renderHomeSection(this: MTGCollectionView) {
 	this.renderHomeDecksToFinish(insightsGrid);
 
 	this.renderHomeMarketTrends(container);
+}
+
+// "Price alerts": the cards whose price is at the target set on them, and the lists and wantlists whose total is, for as
+// long as it stays there (core/price-alerts.ts). The notice says it once; this block is where it can be read again, and,
+// opened with "Show all", where the alerts still waiting and those whose card or list is gone can be seen and removed.
+// No block at all without an alert, and no section heading of its own. Lists come before cards in each group.
+// "Show all" and "Show less" do not redraw: the cards already shown stay, their heading and crosses come with a class
+// (styles.css) and the rest is slid in or out below them.
+export function renderHomePriceAlerts(this: MTGCollectionView, container: HTMLElement) {
+	type HeldEntry = ReachedPriceAlert<CollectionCard | WantlistCard>;
+	const read = () => {
+		const cards = this.plugin.priceAlertsOverview();
+		const lists = this.plugin.listAlertsOverview();
+		return {
+			reached: [...lists.reached, ...cards.reached] as (ListAlertEntry | HeldEntry)[],
+			waiting: [...lists.waiting, ...cards.waiting] as (ListAlertEntry | HeldEntry)[],
+			goneLists: lists.dormant,
+			goneCards: cards.dormant,
+			withLists: lists.reached.length + lists.waiting.length + lists.dormant.length > 0,
+		};
+	};
+	type Overview = ReturnType<typeof read>;
+	const countOf = (o: Overview) => o.reached.length + o.waiting.length + o.goneLists.length + o.goneCards.length;
+	if (countOf(read()) === 0) return;
+
+	const body = makeHomeBlock(container, "bell", "Price alerts", { cls: "mtg-home-alerts" });
+	// The alert whose removal is being confirmed, and the printings whose name was already asked for.
+	let removing: string | null = null;
+	const asked = new Set<string>();
+	// What "Show all" reveals, its button, and the movement under way.
+	let extra: HTMLElement;
+	let more: HTMLElement | null = null;
+	let settle: number | undefined;
+	let movingUntil = 0;
+	let artLine: HTMLElement | null = null;
+
+	// A card no row of its section holds is named by any row that has the printing, else by Scryfall (once asked).
+	const identityOf = (scryfallId: string): CardIdentity | undefined => {
+		const { collection, wantlist, decks } = this.plugin.settings;
+		return (
+			findCardIdentity(scryfallId, [collection, wantlist, ...decks.map((d) => d.cards)]) ??
+			this.plugin.cardIdentityCache.get(scryfallId)
+		);
+	};
+
+	const addRow = (
+		list: HTMLElement,
+		row: {
+			alert: StoredPriceAlert;
+			thumb: (rowEl: HTMLElement) => void;
+			name: string;
+			detail: string;
+			price: string;
+			tag: string;
+			// The artist of the picture the row is shown on, if any.
+			artist?: string;
+			onOpen?: () => void;
+		}
+	) => {
+		const { alert, price, onOpen } = row;
+		const rowEl = list.createDiv({ cls: "mtg-home-trends-row" });
+		row.thumb(rowEl);
+
+		const bodyEl = rowEl.createDiv({ cls: "mtg-home-trends-row-body" });
+		bodyEl.createDiv({ cls: "mtg-home-trends-row-head" }).createDiv({
+			cls: "mtg-home-trends-row-name",
+			text: row.name,
+		});
+		const line = bodyEl.createDiv({ cls: "mtg-home-trends-row-line" });
+		line.createDiv({ cls: "mtg-home-trends-row-set", text: row.detail });
+		if (price) {
+			line.createDiv({ cls: "mtg-home-trends-row-price" }).createSpan({ cls: "mtg-home-trends-row-price-now", text: price });
+		}
+		bodyEl.createDiv({
+			cls: "mtg-home-trends-row-meta",
+			text: `Target: ${formatMoney(alert.target, alert.currency)} ${alert.direction === "above" ? "or more" : "or less"}`,
+		});
+
+		const asking = this.homePriceAlertsExpanded && removing === alert.id;
+		if (asking) {
+			// Cancel first: the tap that opened this was on the right of the row.
+			const confirm = bodyEl.createDiv({ cls: "mtg-home-alerts-confirm" });
+			const cancel = confirm.createEl("button", { cls: "mtg-home-alerts-confirm-btn", text: "Cancel" });
+			const remove = confirm.createEl("button", { cls: "mtg-home-alerts-confirm-btn is-danger", text: "Remove alert" });
+			cancel.addEventListener("click", (evt) => {
+				evt.stopPropagation();
+				removing = null;
+				draw();
+			});
+			remove.addEventListener("click", (evt) => {
+				evt.stopPropagation();
+				removing = null;
+				this.plugin.removePriceAlert(alert.id);
+				draw();
+			});
+		} else {
+			const tags = bodyEl.createDiv({ cls: "mtg-home-trends-tags" });
+			const tag = tags.createSpan({ cls: "mtg-home-trends-tag" });
+			if (!onOpen) tag.addClass("is-muted");
+			if (onOpen && alert.direction === "below") setIcon(tag.createSpan({ cls: "mtg-home-trends-tag-icon" }), "heart");
+			tag.createSpan({ text: row.tag });
+			addCoverCredit(tags, row.artist);
+		}
+
+		// Every row has its cross; the stylesheet keeps it away while the block is closed.
+		const x = rowEl.createEl("button", {
+			cls: "mtg-home-alerts-remove",
+			attr: { title: "Remove this alert", "aria-label": "Remove this alert" },
+		});
+		setIcon(x, "x");
+		// While the question is shown the cross keeps its place, unseen, so that nothing on the row moves sideways.
+		if (asking) x.addClass("is-asking");
+		x.addEventListener("click", (evt) => {
+			evt.stopPropagation();
+			removing = alert.id;
+			draw();
+		});
+
+		// A row that is asking opens nothing: a tap beside its two buttons must not bring up the card.
+		if (onOpen && !asking) rowEl.addEventListener("click", onOpen);
+		else rowEl.addClass("is-static");
+	};
+
+	const cardThumb = (card: CardIdentity | undefined, finish: Finish) => (rowEl: HTMLElement) => {
+		if (card) {
+			this.renderThumbWithBadge(rowEl, card.imageUrl, card.setCode, card.rarity, finishHasFoilLook(finish));
+		} else {
+			rowEl.createDiv({ cls: "mtg-thumb-wrap" }).createDiv({ cls: "mtg-card-row-thumb mtg-no-image" });
+		}
+	};
+
+	const addCardRow = (
+		list: HTMLElement,
+		alert: PriceAlert,
+		card: CardIdentity | undefined,
+		price: string,
+		tag: string,
+		onOpen?: () => void
+	) => {
+		const printing = card ? [`${card.setCode.toUpperCase()} #${card.collectorNumber}`] : [];
+		if (alert.finish !== "regular") printing.push(getFinishLabel(alert.finish));
+		const name = card?.name ?? "Unknown card";
+		addRow(list, { alert, thumb: cardThumb(card, alert.finish), name, detail: printing.join(" · "), price, tag, onOpen });
+	};
+
+	// A list or wantlist with a target on its total. One whose list is gone has no name left to show.
+	const addListRow = (list: HTMLElement, { alert, name, total, copies }: ListAlertEntry) => {
+		const isList = alert.direction === "above";
+		const noun = isList ? "list" : "wantlist";
+		const gone = name === undefined;
+		// A list is shown on its own picture; one that has none, or is gone, gets a box with an icon where a card's picture is.
+		const cover = gone ? NO_COVER : this.plugin.listAlertCover(alert.listId, alert.direction);
+		addRow(list, {
+			artist: cover.image ? cover.artist : undefined,
+			alert,
+			thumb: (rowEl) => {
+				if (cover.image) {
+					rowEl.addClass(COVER_ART_CLASS);
+					setAlertCover(rowEl, "mtg-home-alerts-cover", cover.image);
+					return;
+				}
+				const thumb = rowEl.createDiv({ cls: "mtg-thumb-wrap" });
+				setIcon(thumb.createDiv({ cls: "mtg-card-row-thumb mtg-no-image mtg-home-alerts-list-thumb" }), isList ? "layers" : "heart");
+			},
+			name: name ?? `Deleted ${noun}`,
+			detail: gone ? "" : `${formatCount(copies)} card${copies === 1 ? "" : "s"}`,
+			price: gone ? "" : total > 0 ? formatMoney(total, alert.currency) : "—",
+			tag: gone ? "Deleted" : isList ? "List total" : "Wantlist total",
+			onOpen: gone
+				? undefined
+				: () => {
+						if (isList) this.openList(alert.listId);
+						else this.openWantlist(alert.listId);
+				  },
+		});
+	};
+
+	const addHeldRow = (list: HTMLElement, entry: ListAlertEntry | HeldEntry) => {
+		if (!("row" in entry)) {
+			addListRow(list, entry);
+			return;
+		}
+		const { alert, row, price, copies } = entry;
+		const isOwned = alert.direction === "above";
+		// A wanted card is always shown in English; a copy goes by what its rows show.
+		const card = row as CollectionCard;
+		addCardRow(
+			list,
+			alert,
+			{
+				name: isOwned ? this.plugin.cardDisplayName(card) : row.name,
+				imageUrl: isOwned ? this.plugin.cardDisplayImage(card) : row.imageUrl,
+				setCode: row.setCode,
+				rarity: row.rarity,
+				collectorNumber: row.collectorNumber,
+			},
+			price > 0 ? formatMoney(price, alert.currency) : "—",
+			!isOwned ? "Wantlist" : copies > 1 ? `Owned ×${formatCount(copies)}` : "Owned",
+			() => {
+				if (isOwned) this.openCollectionCardDetailById(row.id);
+				else this.openWantlistCardDetailById(row.id);
+			}
+		);
+	};
+
+	const askNames = (dormant: PriceAlert[]) => {
+		const unnamed = dormant.map((a) => a.scryfallId).filter((id) => !asked.has(id) && !identityOf(id));
+		if (unnamed.length === 0) return;
+		unnamed.forEach((id) => asked.add(id));
+		void this.plugin.getCardIdentities(unnamed).then((found) => {
+			if (!unnamed.some((id) => found.has(id))) return;
+			// Not in the middle of a movement: a redraw would cut it short.
+			window.setTimeout(() => {
+				if (body.isConnected && this.homePriceAlertsExpanded) draw();
+			}, Math.max(0, movingUntil - Date.now()));
+		});
+	};
+
+	// Everything but what a closed block shows: what is reached past its limit, what is waiting, what is gone.
+	const fillExtra = ({ reached, waiting, goneLists, goneCards }: Overview) => {
+		const addList = (cls = "mtg-home-alerts-list") => extra.createDiv({ cls });
+		const addGroup = (title: string, size: number) => {
+			extra.createDiv({ cls: "mtg-home-alerts-group", text: `${title} (${formatCount(size)})` });
+			return addList();
+		};
+		if (reached.length > HOME_ALERTS_COLLAPSED_LIMIT) {
+			const list = addList("mtg-home-alerts-list is-rest");
+			reached.slice(HOME_ALERTS_COLLAPSED_LIMIT).forEach((entry) => addHeldRow(list, entry));
+		}
+		if (waiting.length > 0) {
+			const list = addGroup("Waiting", waiting.length);
+			waiting.forEach((entry) => addHeldRow(list, entry));
+		}
+		if (goneLists.length + goneCards.length > 0) {
+			const list = addGroup("No longer held", goneLists.length + goneCards.length);
+			goneLists.forEach((entry) => addListRow(list, entry));
+			for (const alert of goneCards) {
+				const tag = alert.direction === "above" ? "Not in your collection" : "Not in your wantlists";
+				addCardRow(list, alert, identityOf(alert.scryfallId), "", tag);
+			}
+		}
+		askNames(goneCards);
+	};
+
+	const hasHidden = (o: Overview) => countOf(o) > Math.min(o.reached.length, HOME_ALERTS_COLLAPSED_LIMIT);
+
+	const labelMore = (count: number) => {
+		if (!more) return;
+		const open = this.homePriceAlertsExpanded;
+		more.empty();
+		more.createSpan({ text: open ? "Show less" : count === 1 ? "Show the alert" : `Show all ${formatCount(count)} alerts` });
+		setIcon(more.createSpan({ cls: "mtg-home-trends-more-icon" }), open ? "chevron-up" : "chevron-down");
+	};
+
+	// The block as it is at rest, with no movement: first drawing, and whatever changes its rows.
+	const draw = () => {
+		const overview = read();
+		const { reached } = overview;
+		const count = countOf(overview);
+		if (count === 0) {
+			body.parentElement?.remove();
+			return;
+		}
+		window.clearTimeout(settle);
+		body.empty();
+		const open = this.homePriceAlertsExpanded;
+		body.toggleClass("is-open", open);
+
+		const top = body.createDiv({ cls: "mtg-home-alerts-top" });
+		if (reached.length > 0) {
+			top.createDiv({ cls: "mtg-home-alerts-group", text: `Reached (${formatCount(reached.length)})` });
+			const list = top.createDiv({ cls: "mtg-home-alerts-list" });
+			reached.slice(0, HOME_ALERTS_COLLAPSED_LIMIT).forEach((entry) => addHeldRow(list, entry));
+		} else {
+			const text = overview.withLists ? "Nothing is at its target." : "No card is at its target.";
+			top.createDiv({ cls: "mtg-home-alerts-empty", text });
+		}
+		extra = body.createDiv({ cls: "mtg-home-alerts-extra" });
+		if (open) fillExtra(overview);
+
+		more = null;
+		if (open || hasHidden(overview)) {
+			more = body.createDiv({ cls: "mtg-home-trends-more" }).createEl("button", { cls: "mtg-home-trends-more-btn" });
+			labelMore(count);
+			more.addEventListener("click", toggle);
+		}
+		artLine = addCoverCopyright(body);
+		showArtLine(open);
+	};
+
+	// The copyright line goes with the pictures that can be seen: those of the closed block, plus the rest once opened.
+	const showArtLine = (open: boolean) => {
+		const seen = open ? body : body.querySelector(".mtg-home-alerts-top");
+		artLine?.toggleClass("mtg-hidden", !seen?.querySelector(`.${COVER_ART_CLASS}`));
+	};
+
+	// Takes what is revealed from the height it has to the one it goes to. Only what can be seen is travelled: on a long
+	// list the rest would take most of the movement's time out of sight.
+	const slide = (from: number, opening: boolean) => {
+		const el = extra;
+		const full = el.scrollHeight;
+		const viewBottom = this.getActiveScrollEl().getBoundingClientRect().bottom;
+		const room = Math.max(0, viewBottom - el.getBoundingClientRect().top);
+		el.setCssProps({ "--mtg-alerts-extra-h": `${Math.min(from, room)}px` });
+		el.addClass("is-moving");
+		el.toggleClass("is-faded", opening);
+		// The starting point has to be computed before it is changed, or nothing moves.
+		void el.offsetHeight;
+		el.setCssProps({ "--mtg-alerts-extra-h": `${opening ? Math.min(full, room) : 0}px` });
+		el.toggleClass("is-faded", !opening);
+		movingUntil = Date.now() + HOME_ALERTS_MOTION_MS;
+		settle = window.setTimeout(() => {
+			el.removeClass("is-moving");
+			el.removeClass("is-faded");
+			el.style.removeProperty("--mtg-alerts-extra-h");
+			if (!opening) el.empty();
+		}, HOME_ALERTS_MOTION_MS);
+	};
+
+	const toggle = () => {
+		const open = !this.homePriceAlertsExpanded;
+		// A question left on a row is dropped first: closing must not leave its two buttons on a row that stays.
+		if (!open && removing !== null) {
+			removing = null;
+			draw();
+			void body.offsetHeight;
+		}
+		removing = null;
+		this.homePriceAlertsExpanded = open;
+		const overview = read();
+		// Read before anything changes: a press during a movement starts from where it has got to.
+		const from = extra.getBoundingClientRect().height;
+		window.clearTimeout(settle);
+		extra.removeClass("is-moving");
+		if (open) {
+			extra.empty();
+			fillExtra(overview);
+		}
+		body.toggleClass("is-open", open);
+		showArtLine(open);
+		if (!open && !hasHidden(overview)) {
+			more?.parentElement?.remove();
+			more = null;
+		}
+		labelMore(countOf(overview));
+		slide(from, open);
+
+		// Closed from far down a long list: the block comes back into view instead of leaving the person further down Home.
+		if (!open) {
+			const scroller = this.getActiveScrollEl();
+			const above = scroller.getBoundingClientRect().top - (body.parentElement ?? body).getBoundingClientRect().top;
+			if (above > 0) scroller.scrollBy({ top: -above, behavior: "smooth" });
+		}
+	};
+
+	draw();
 }
 
 export function renderHomeOverview(this: MTGCollectionView, container: HTMLElement) {
@@ -191,13 +576,16 @@ export function renderHomeOverview(this: MTGCollectionView, container: HTMLEleme
 	const buildStatBlock = (
 		icon: string,
 		title: string,
-		stats: string,
+		counts: string,
+		value: string,
 		onOpenSection: () => void,
 		actionLabel: string,
 		onAction: () => void
 	) => {
-		const body = makeHomeBlock(grid, icon, title);
-		const row = body.createDiv({ cls: "mtg-home-overview-row", text: stats });
+		const body = makeHomeBlock(grid, icon, title, { cls: HOME_ACCENT_BLOCK_CLS });
+		const row = body.createDiv({ cls: "mtg-home-overview-row mtg-home-overview-stat" });
+		row.createSpan({ cls: "mtg-home-overview-value", text: value });
+		row.createSpan({ cls: "mtg-home-overview-counts", text: counts });
 		row.addEventListener("click", onOpenSection);
 		const btn = body.createEl("button", { cls: "mtg-search-add-btn", text: actionLabel });
 		btn.addEventListener("click", onAction);
@@ -208,7 +596,8 @@ export function renderHomeOverview(this: MTGCollectionView, container: HTMLEleme
 		"Collection",
 		// Same figure as the My Collection header: Inbox is not counted as a list
 		// (see renderCollectionSection).
-		`${lists.filter((l) => !l.isInbox).length} lists · ${totalCollectionCards} cards · ${formatMoney(totalCollectionValue, currency)}`,
+		`${formatCount(lists.filter((l) => !l.isInbox).length)} lists · ${formatCount(totalCollectionCards)} cards`,
+		formatMoney(totalCollectionValue, currency),
 		() => {
 			this.activeSection = "collection";
 			this.render();
@@ -219,7 +608,8 @@ export function renderHomeOverview(this: MTGCollectionView, container: HTMLEleme
 	buildStatBlock(
 		"swords",
 		"Decks",
-		`${decks.length} decks · ${totalDeckCards} cards · ${formatMoney(totalDeckValue, currency)}`,
+		`${formatCount(decks.length)} decks · ${formatCount(totalDeckCards)} cards`,
+		formatMoney(totalDeckValue, currency),
 		() => {
 			this.activeSection = "decks";
 			this.render();
@@ -234,7 +624,8 @@ export function renderHomeOverview(this: MTGCollectionView, container: HTMLEleme
 		"Wantlists",
 		// Same figure as the My Wantlists header: the Inbox is not counted as a wantlist
 		// (see renderWantlistsSection).
-		`${wantlists.filter((w) => !w.isInbox).length} wantlists · ${totalWantlistCards} cards · ${formatMoney(totalWantlistValue, currency)}`,
+		`${formatCount(wantlists.filter((w) => !w.isInbox).length)} wantlists · ${formatCount(totalWantlistCards)} cards`,
+		formatMoney(totalWantlistValue, currency),
 		() => {
 			this.activeSection = "wantlists";
 			this.render();
@@ -245,11 +636,11 @@ export function renderHomeOverview(this: MTGCollectionView, container: HTMLEleme
 		}
 	);
 
-	const backupBody = makeHomeBlock(grid, "save", "Backup");
-	const backupStatusText = () =>
-		this.plugin.settings.lastAutoBackup
-			? `Last backup: ${new Date(this.plugin.settings.lastAutoBackup).toLocaleString()}`
-			: "No automatic backup yet.";
+	const backupBody = makeHomeBlock(grid, "save", "Backup", { cls: HOME_ACCENT_BLOCK_CLS });
+	const backupStatusText = () => {
+		const last = this.plugin.lastBackupHere();
+		return last ? `Last backup: ${new Date(last).toLocaleString()}` : "No automatic backup yet.";
+	};
 	const backupStatus = backupBody.createDiv({ cls: "mtg-home-overview-row", text: backupStatusText() });
 	backupStatus.addEventListener("click", () => this.openPluginSettings());
 
@@ -415,8 +806,9 @@ interface MoversDrawData {
 }
 
 export function renderHomeMarketTrends(this: MTGCollectionView, container: HTMLElement) {
-	const grid = makeHomeSection(container, "Market trend");
-	const body = makeHomeBlock(grid, "trending-up", "Market trends");
+	// One title, not two: the section names its only block, which has no header of its own.
+	const grid = makeHomeSection(container, "Market trends");
+	const body = grid.createDiv({ cls: "mtg-home-block" }).createDiv({ cls: "mtg-home-block-body" });
 	// Captured here rather than read via `this`: setVendor below is a `function`
 	// declaration (hoisted), whose `this` is NOT the view's.
 	const plugin = this.plugin;
@@ -536,7 +928,7 @@ export function renderHomeMarketTrends(this: MTGCollectionView, container: HTMLE
 			directionClass === "is-up" ? "arrow-up" : "arrow-down"
 		);
 		const sign = mover.changePct > 0 ? "+" : "";
-		changeEl.createSpan({ text: `${sign}${mover.changePct.toFixed(1)}%` });
+		changeEl.createSpan({ text: `${sign}${groupThousands(mover.changePct.toFixed(1))}%` });
 
 		// Always created, even without a snapshot (empty text): it is what, with
 		// flex: 1, keeps the price stuck to the right.
@@ -568,7 +960,7 @@ export function renderHomeMarketTrends(this: MTGCollectionView, container: HTMLE
 		if (ownedCount > 0 || isWanted) {
 			const tagsEl = bodyEl.createDiv({ cls: "mtg-home-trends-tags" });
 			if (ownedCount > 0) {
-				tagsEl.createSpan({ cls: "mtg-home-trends-tag", text: ownedCount > 1 ? `Owned ×${ownedCount}` : "Owned" });
+				tagsEl.createSpan({ cls: "mtg-home-trends-tag", text: ownedCount > 1 ? `Owned ×${formatCount(ownedCount)}` : "Owned" });
 			}
 			if (isWanted) {
 				const wantedTag = tagsEl.createSpan({ cls: "mtg-home-trends-tag" });
@@ -766,7 +1158,7 @@ export function renderHomeValueHistory(this: MTGCollectionView, container: HTMLE
 		changeEl.removeClass("is-up");
 		changeEl.removeClass("is-down");
 		if (change) {
-			const percent = change.percent === null ? "" : ` (${change.percent < 0 ? "-" : "+"}${Math.abs(change.percent).toFixed(1)}%)`;
+			const percent = change.percent === null ? "" : ` (${change.percent < 0 ? "-" : "+"}${groupThousands(Math.abs(change.percent).toFixed(1))}%)`;
 			const arrow = change.amount > 0 ? "▲ " : change.amount < 0 ? "▼ " : "";
 			changeEl.toggleClass("is-up", change.amount > 0);
 			changeEl.toggleClass("is-down", change.amount < 0);
@@ -867,14 +1259,14 @@ export function renderHomeDecksToFinish(this: MTGCollectionView, container: HTML
 		row.createDiv({ cls: "mtg-home-deck-alert-name", text: deck.name });
 		row.createDiv({
 			cls: "mtg-home-deck-alert-count",
-			text: `${status.mainboardCount} / ${status.minimum} cards`,
+			text: `${formatCount(status.mainboardCount)} / ${formatCount(status.minimum)} cards`,
 		});
 		row.addEventListener("click", () => this.openDeck(deck.id));
 	});
 	if (incomplete.length > HOME_DECKS_TO_FINISH_LIMIT) {
 		body.createDiv({
 			cls: "mtg-home-deck-alert-more",
-			text: `+ ${incomplete.length - HOME_DECKS_TO_FINISH_LIMIT} more`,
+			text: `+ ${formatCount(incomplete.length - HOME_DECKS_TO_FINISH_LIMIT)} more`,
 		});
 	}
 }

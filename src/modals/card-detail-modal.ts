@@ -30,10 +30,11 @@ import {
 	arrangePanelForArt,
 	renderArtCredit,
 } from "../ui/card-detail-fx";
-import { applyCardWindowLayout, watchCardWindowLayout } from "../ui/card-window-layout";
+import { applyCardWindowLayout, watchCardWindowLayout, markCardWithTwoNames } from "../ui/card-window-layout";
 import { openPickerMenu } from "../ui/picker-menu";
 import { addFullCardButton, resolveFullCardUrl } from "../ui/full-card-view";
 import { createConditionIcon, createLanguageIcon, createFlagImg } from "../ui/option-icons";
+import { addPriceAlertBell, type PriceAlertBell } from "../ui/price-alert-bell";
 import { applySvgColor, getRarityColor } from "../api/scryfall";
 import { formatCardPrice, toDeckPricedCard } from "../core/price";
 import { ChangePrintingModal } from "./change-printing-modal";
@@ -83,6 +84,8 @@ export class CardDetailModal extends Modal {
 	private navAnimating = false;
 	private bg = new BackgroundCrossfader();
 	private stopWatchingLayout: (() => void) | null = null;
+	// The price alert bell of the last draw(): its panel saves what is typed before the window is redrawn or closed.
+	private alertBell: PriceAlertBell | null = null;
 	// Active tile of the "Copies in Lists" carousel (see
 	// renderCopiesInListsBox) — captured so that refreshQuantityAndPrice can
 	// touch up its "Nx · price" directly, in addition to the stepper and the
@@ -157,11 +160,14 @@ export class CardDetailModal extends Modal {
 		this.card = card;
 		this.navCards = navCards;
 		this.navAnchorId = card.id;
-		// gradingCompany no longer indicates "graded" on its own: GradingModal
-		// preselects PSA by default and saves it even with no grade/condition
-		// entered, so its mere presence no longer distinguishes a truly graded
-		// card from a card never touched — only grade and condition count.
-		this.gradingExpanded = !!(card.gradingGrade != null || card.gradingLabel || card.customPrice);
+		this.gradingExpanded = this.hasGradingBlockContent(card);
+	}
+
+	// Whether the grading block opens by itself for a card: something was entered in it. gradingCompany no longer indicates
+	// "graded" on its own: GradingModal preselects PSA by default and saves it even with no grade/condition entered, so its
+	// mere presence no longer distinguishes a truly graded card from a card never touched — only grade and condition count.
+	private hasGradingBlockContent(card: CollectionCard): boolean {
+		return !!(card.gradingGrade != null || card.gradingLabel || card.customPrice);
 	}
 
 	onOpen() {
@@ -193,6 +199,7 @@ export class CardDetailModal extends Modal {
 	}
 
 	close() {
+		this.alertBell?.close();
 		closeModalAnimated(this, () => super.close());
 	}
 
@@ -213,11 +220,7 @@ export class CardDetailModal extends Modal {
 			},
 			goTo: (card) => {
 				this.card = card;
-				this.gradingExpanded = !!(
-					this.card.gradingGrade != null ||
-					this.card.gradingLabel ||
-					this.card.customPrice
-				);
+				this.gradingExpanded = this.hasGradingBlockContent(this.card);
 				this.flipped = false;
 				this.splitRotated = null;
 				this.navAnchorId = this.card.id;
@@ -228,6 +231,8 @@ export class CardDetailModal extends Modal {
 
 	draw() {
 		const { contentEl } = this;
+		this.alertBell?.close();
+		this.alertBell = null;
 		// Full screen or floating, for the stylesheet (card-window-layout.ts).
 		applyCardWindowLayout(this.modalEl);
 		// We preserve the background layer (see BackgroundCrossfader): only a
@@ -266,6 +271,7 @@ export class CardDetailModal extends Modal {
 
 		const isAlpha = isAlphaSet(this.card.setCode);
 		const imageColumn = layout.createDiv({ cls: "mtg-card-detail-image-column" });
+		markCardWithTwoNames(imageColumn, this.card.name);
 
 		// The elements and values the pieces of draw() share (see DetailDrawRefs): only filled in by the piece that creates them.
 		const refs: DetailDrawRefs = {
@@ -279,7 +285,7 @@ export class CardDetailModal extends Modal {
 			artCredit: null,
 		};
 
-		if (this.card.imageUrl) this.drawImageIcons(imageColumn, contentEl, artMode, isAlpha, refs);
+		this.drawImageIcons(imageColumn, contentEl, artMode, isAlpha, refs);
 
 		const viewport = imageColumn.createDiv({ cls: "mtg-card-detail-nav-viewport" });
 		const imageWrap = viewport.createDiv({
@@ -413,7 +419,7 @@ export class CardDetailModal extends Modal {
 		this.view.render();
 	}
 
-	// Condition/language above the image (the first two square buttons of the stack; a third one, the whole card, on a phone).
+	// The square buttons above the image: condition, language, the price alert bell and, on a phone, the whole card.
 	private drawImageIcons(
 		imageColumn: HTMLElement,
 		contentEl: HTMLElement,
@@ -426,32 +432,39 @@ export class CardDetailModal extends Modal {
 		// but placed alongside rather than on top so as never to hide the artwork.
 		const imageIcons = imageColumn.createDiv({ cls: "mtg-card-detail-image-icons" });
 
-		const condBtn = imageIcons.createDiv({ cls: "mtg-card-detail-image-icon-btn" });
-		refs.condGlyphImageEl = createConditionIcon(
-			condBtn,
-			this.card.condition,
-			"mtg-card-detail-image-icon-glyph"
-		);
-		condBtn.setAttribute("title", getCondition(this.card.condition).label);
-		condBtn.addEventListener("click", (evt) => {
-			evt.stopPropagation();
-			openPickerMenu(condBtn, this.conditionPickerItems(refs));
-		});
-		refs.condBtnImageEl = condBtn;
+		if (this.card.imageUrl) {
+			const condBtn = imageIcons.createDiv({ cls: "mtg-card-detail-image-icon-btn" });
+			refs.condGlyphImageEl = createConditionIcon(
+				condBtn,
+				this.card.condition,
+				"mtg-card-detail-image-icon-glyph"
+			);
+			condBtn.setAttribute("title", getCondition(this.card.condition).label);
+			condBtn.addEventListener("click", (evt) => {
+				evt.stopPropagation();
+				openPickerMenu(condBtn, this.conditionPickerItems(refs));
+			});
+			refs.condBtnImageEl = condBtn;
 
-		const langBtn = imageIcons.createDiv({ cls: "mtg-card-detail-image-icon-btn" });
-		refs.langFlagImageEl = createLanguageIcon(
-			langBtn,
-			this.card.language,
-			"mtg-card-detail-image-icon-flag",
-			"mtg-card-detail-image-icon-glyph"
-		);
-		langBtn.setAttribute("title", languageTooltip(this.card.language));
-		langBtn.addEventListener("click", (evt) => {
-			evt.stopPropagation();
-			this.openLanguagePickerFrom(refs, langBtn);
-		});
-		refs.langBtnImageEl = langBtn;
+			const langBtn = imageIcons.createDiv({ cls: "mtg-card-detail-image-icon-btn" });
+			refs.langFlagImageEl = createLanguageIcon(
+				langBtn,
+				this.card.language,
+				"mtg-card-detail-image-icon-flag",
+				"mtg-card-detail-image-icon-glyph"
+			);
+			langBtn.setAttribute("title", languageTooltip(this.card.language));
+			langBtn.addEventListener("click", (evt) => {
+				evt.stopPropagation();
+				this.openLanguagePickerFrom(refs, langBtn);
+			});
+			refs.langBtnImageEl = langBtn;
+		}
+
+		// A proxy is never valued, so it has no price to wait for.
+		if (this.card.finish !== "proxy") {
+			this.alertBell = addPriceAlertBell(this.plugin, imageIcons, this.card, "above", () => this.view.render());
+		}
 
 		// Phone art mode shows the artwork alone: a third square button, under these two, shows the whole card.
 		if (artMode) {
@@ -465,6 +478,8 @@ export class CardDetailModal extends Modal {
 				{ alpha: isAlpha }
 			);
 		}
+
+		if (!imageIcons.hasChildNodes()) imageIcons.remove();
 	}
 
 	// The card's picture (or the artwork alone in art mode) with its tilt, foil layers, and the flip / rotate buttons.
@@ -596,7 +611,9 @@ export class CardDetailModal extends Modal {
 
 	// Quantity stepper, finish, copy-to and the grading toggle. Returns the two boxes the phone's art mode moves (arrangePanelForArt).
 	private drawAttributeRow(panel: HTMLElement, refs: DetailDrawRefs) {
-		const attrRow = panel.createDiv({ cls: "mtg-card-detail-box-row" });
+		const attrRow = panel.createDiv({
+			cls: "mtg-card-detail-box-row mtg-card-detail-attr-row mtg-card-detail-attr-row-with-grading",
+		});
 
 		const qtyBox = attrRow.createDiv({ cls: "mtg-card-detail-box mtg-card-detail-qty-box" });
 		qtyBox.createDiv({ cls: "mtg-card-detail-qty-label", text: "Quantity" });
@@ -939,11 +956,7 @@ export class CardDetailModal extends Modal {
 					priceText: formatCardPrice(c, this.plugin.settings.priceCurrency),
 					onClick: () => {
 						this.card = c;
-						this.gradingExpanded = !!(
-							this.card.gradingGrade != null ||
-							this.card.gradingLabel ||
-							this.card.customPrice
-						);
+						this.gradingExpanded = this.hasGradingBlockContent(this.card);
 						this.flipped = false;
 						this.splitRotated = null;
 						this.draw();

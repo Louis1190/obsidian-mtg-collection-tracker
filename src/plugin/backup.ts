@@ -1,7 +1,9 @@
 import { normalizePath, TFile, TFolder } from "obsidian";
 import { MTGCollectionSettings, BackupSummary, DEFAULT_SETTINGS } from "../core/data-model";
 import { mergeValueHistories } from "../core/value-history";
-import type { BackupFileInfo } from "../core/backup-files";
+import { dateRestoredEntities } from "../core/settings-merge";
+import { pickDeviceLocal } from "../core/device-settings";
+import { newestAutoBackupTime, type BackupFileInfo } from "../core/backup-files";
 import { parseExternalJson } from "../core/safe-json";
 import type MTGCollectionPlugin from "../plugin";
 
@@ -64,9 +66,24 @@ export function parseBackupFile(this: MTGCollectionPlugin, text: string): { sett
 }
 
 export async function restoreBackup(this: MTGCollectionPlugin, settings: Partial<MTGCollectionSettings>) {
-	const currentApiKey = this.settings.cardbaseApiKey;
-	const currentValueHistory = this.settings.valueHistory;
-	this.settings = Object.assign({}, DEFAULT_SETTINGS, settings, { cardbaseApiKey: currentApiKey });
+	const current = this.settings;
+	const currentApiKey = current.cardbaseApiKey;
+	const currentValueHistory = current.valueHistory;
+	const currentPriceAlerts = current.priceAlerts;
+	const ownSettings = pickDeviceLocal(current);
+	// The exception: the restored prices are as old as the file says, so the next refresh goes by the file's date.
+	delete ownSettings.lastDevicePriceRefresh;
+	// So that the other devices take what is restored instead of undoing it (core/settings-merge.ts).
+	dateRestoredEntities(settings, current as unknown as Record<string, unknown>, Date.now());
+	this.settings = { ...DEFAULT_SETTINGS, ...settings, ...ownSettings, cardbaseApiKey: currentApiKey };
+	// What this device knows about deletions and setting changes stays: the file's is older. (`syncStamps` is the merge's
+	// own key, absent from the settings type.)
+	for (const key of ["syncTombstones", "syncStamps"]) {
+		(this.settings as unknown as Record<string, unknown>)[key] = (current as unknown as Record<string, unknown>)[key];
+	}
+	// The target prices are the backup's, like the cards; a backup made before they existed says nothing about them,
+	// so the current ones stay.
+	if (settings.priceAlerts === undefined && currentPriceAlerts !== undefined) this.settings.priceAlerts = currentPriceAlerts;
 	// The value history is not replaced like the cards are: what was recorded since the backup was made is kept, and the
 	// days only the backup knows are added (a restore must not rewind the curve).
 	const history = mergeValueHistories(currentValueHistory, settings.valueHistory);
@@ -74,15 +91,30 @@ export async function restoreBackup(this: MTGCollectionPlugin, settings: Partial
 	else delete this.settings.valueHistory;
 	await this.runSettingsMigrations();
 	await this.saveSettings();
-	this.refreshAccentColor();
+	this.refreshAppearance();
 	this.refreshCollectionRibbonIcon();
 	this.refreshOpenViews();
 }
 
+export function lastBackupHere(this: MTGCollectionPlugin): number {
+	return Math.max(this.settings.lastDeviceAutoBackup, newestAutoBackupTime(this.listBackupFiles()));
+}
+
+// The check made at each start, once the vault is loaded. With the GitHub sync on it waits for the first exchange, so
+// that the file holds the data as it is now and not as this device last left it. A failed exchange does not hold it
+// back (the queue swallows the error, and every request has its own time limit).
+export async function backupAtStartup(this: MTGCollectionPlugin) {
+	await this.github.chain;
+	await this.maybeAutoBackup();
+}
+
+// "0" disables, otherwise a number of hours. Only call it once the vault is loaded (onLayoutReady): before that the
+// backup folder looks empty.
+
 export async function maybeAutoBackup(this: MTGCollectionPlugin) {
 	const hours = this.settings.autoBackupIntervalHours;
 	if (hours <= 0) return;
-	const elapsedMs = Date.now() - this.settings.lastAutoBackup;
+	const elapsedMs = Date.now() - this.lastBackupHere();
 	if (elapsedMs < hours * 60 * 60 * 1000) return;
 	await this.runAutoBackup();
 }
@@ -130,6 +162,7 @@ export async function runAutoBackup(this: MTGCollectionPlugin): Promise<{ path: 
 			await this.app.vault.create(filePath, content);
 		}
 		this.settings.lastAutoBackup = Date.now();
+		this.settings.lastDeviceAutoBackup = this.settings.lastAutoBackup;
 		await this.saveSettings();
 		await this.pruneAutoBackups(folderPath);
 		return { path: filePath };

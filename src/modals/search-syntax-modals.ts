@@ -47,6 +47,10 @@ export class SearchSyntaxModal extends Modal {
 				text: "Type the start of a value and pick it from the suggestions, or type it in full: color (white/blue/black/red/green, multicolor, colorless), rarity (common/uncommon/rare/mythic), language, condition (mint/near mint/excellent/good/light played/played/poor, or mt/nm/ex/gd/lp/pl/po), foil/nonfoil/etched/surge foil/proxy, card type (land/creature/instant/sorcery…, legendary/basic/snow/world), and keyword abilities (flying, trample, haste, deathtouch…).",
 			});
 			example(el, "blue rare flying", "blue and rare and has flying");
+			el.createEl("p", {
+				text: 'For a subtype (a creature type such as Dragon, or Equipment, Aura, Saga…), type "t:" followed by it and pick it from the suggestions. Any word of the type line works, listed or not. A double-faced card has both faces in its type line, so a card with a land on its back also answers "t:land".',
+			});
+			example(el, "creature t:dragon", "dragon creatures");
 		});
 
 		section("Artist, Set, and collector number", (el) => {
@@ -63,7 +67,7 @@ export class SearchSyntaxModal extends Modal {
 				text: 'Type "legal:" followed by a format name — Standard, Pioneer, Modern, Legacy, Vintage, Commander, Pauper, Brawl, and every other format Scryfall tracks. Legality isn\'t stored on your cards up front, so the first time you use it in a given list it fetches in the background (a brief "Fetching legality data…" note appears next to the match count while it does).',
 			});
 			example(el, "legal:modern", "cards legal in Modern");
-			example(el, "legal:commander legal:pauper", "legal in Commander OR Pauper");
+			example(el, "legal:commander legal:pauper", "legal in Commander AND Pauper");
 			el.createEl("p", {
 				text: '"banned:" and "restricted:" work the same way, for cards banned or restricted in a given format instead of legal there.',
 			});
@@ -89,9 +93,11 @@ export class SearchSyntaxModal extends Modal {
 
 		section("Combining rules", (el) => {
 			el.createEl("p", {
-				text: "Two words in the same facet combine with “or”. Words in different facets combine with “and”.",
+				text: "Words in different facets combine with “and”. Two words in the same facet also combine with “and” when a card can have several of them (colors, card types, abilities, legal formats), and with “or” when it has only one (rarity, language, set…).",
 			});
-			example(el, "blue green", "blue or green cards");
+			example(el, "blue green", "blue and green cards");
+			example(el, "legendary creature", "legendary creatures");
+			example(el, "common uncommon", "common or uncommon cards");
 			example(el, "rare blue", "rare and blue cards");
 		});
 
@@ -186,6 +192,10 @@ export class AddCardSearchSyntaxModal extends Modal {
 				text: "Type the start of a value and pick it from the suggestions, or type it in full: color (white/blue/black/red/green, multicolor, colorless), rarity (common/uncommon/rare/mythic), language, foil/nonfoil/etched/surge foil/proxy, card type (land/creature/instant/sorcery…, legendary/basic/snow/world), and keyword abilities (flying, trample, haste, deathtouch…).",
 			});
 			example(el, "blue rare flying", "blue and rare and has flying");
+			el.createEl("p", {
+				text: 'For a subtype (a creature type such as Dragon, or Equipment, Aura, Saga…), type "t:" followed by it and pick it from the suggestions. Any word of the type line works, listed or not. Scryfall looks at every face of a double-faced card, so a card with a land on its back also answers "t:land": add a "-is:dfc" chip to leave double-faced cards out.',
+			});
+			example(el, "creature t:dragon", "dragon creatures");
 		});
 
 		section("Set and collector number", (el) => {
@@ -221,9 +231,11 @@ export class AddCardSearchSyntaxModal extends Modal {
 
 		section("Combining rules", (el) => {
 			el.createEl("p", {
-				text: "Two words in the same facet combine with “or”. Words in different facets combine with “and”.",
+				text: "Words in different facets combine with “and”. Two words in the same facet also combine with “and” when a card can have several of them (colors, card types, abilities, legal formats), and with “or” when it has only one (rarity, language, set…).",
 			});
-			example(el, "blue green", "blue or green cards");
+			example(el, "blue green", "blue and green cards");
+			example(el, "legendary creature", "legendary creatures");
+			example(el, "common uncommon", "common or uncommon cards");
 			example(el, "rare blue", "rare and blue cards");
 		});
 
@@ -240,6 +252,14 @@ export class AddCardSearchSyntaxModal extends Modal {
 			});
 			example(el, "=blue", "mono-blue cards only");
 			example(el, "=blue =white", "exactly blue-white (Azorius), nothing else");
+		});
+
+		section("Commander color identity", (el) => {
+			el.createEl("p", {
+				text: 'Type "id:" and pick a combination from the suggestions (or type its letters, like id:ug) to see the cards a commander of those colors may play: cards whose color identity fits inside them, so the mono-colored and colorless cards too. Only one such chip at a time: picking another replaces it. The line under the search bar then counts the different cards and their printings.',
+			});
+			example(el, "id:ug", "blue-green (Simic): blue, green, blue-green and colorless cards");
+			example(el, "id:c", "colorless cards only");
 		});
 
 		section("Numeric filters (mana value, price)", (el) => {

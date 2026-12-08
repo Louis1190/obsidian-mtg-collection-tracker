@@ -9,6 +9,7 @@ import {
 	type ValuePoint,
 } from "../core/value-history";
 import { setSvgMarkup } from "./svg-markup";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /* The curve of the collection's value (2026-11-22), drawn on Home (view/home-render.ts, renderHomeValueHistory).
@@ -129,7 +130,7 @@ function setupCrosshair(
 		const p = series[nearest];
 		tooltip.empty();
 		tooltip.createDiv({
-			text: `${formatDayLabel(p.day, withYear)} · ${p.cards} ${p.cards === 1 ? "card" : "cards"}`,
+			text: `${formatDayLabel(p.day, withYear)} · ${formatCount(p.cards)} ${p.cards === 1 ? "card" : "cards"}`,
 		});
 		tooltip.createDiv({ cls: "mtg-value-chart-tooltip-value", text: formatMoney(values[nearest], currency) });
 		tooltip.addClass("is-visible");

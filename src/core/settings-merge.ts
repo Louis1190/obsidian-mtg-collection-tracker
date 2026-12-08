@@ -171,6 +171,9 @@ const COLLECTIONS: Record<string, Spec> = {
 	// meet on ONE entity, whichever of them wrote first; the newest `dateModified` wins as a whole. Never pruned in v1: no
 	// deletion, hence no tombstone, except the ones a "clear all data" leaves, like for the cards.
 	valueHistory: { keyOf: (e) => (typeof e.day === "string" ? e.day : ""), lww: true },
+	// The target prices (core/price-alerts.ts): the id is the printing, the finish and the direction, so two devices that
+	// set the same alert meet on ONE entity, and the newest `dateModified` wins as a whole.
+	priceAlerts: { keyOf: byId, lww: true },
 	// The deck's fields are settled by date, its cards are merged one by one.
 	decks: { keyOf: byId, stamped: true, nested: { cards: { keyOf: deckCardKey, lww: true } } },
 };
@@ -189,7 +192,8 @@ export const VOLATILE_FIELDS: ReadonlySet<string> = new Set([
 	"priceEurEtched",
 ]);
 
-// Timestamps that must never go backwards: the most recent wins.
+// Timestamps that must never go backwards: the most recent wins. When to refresh prices is NOT decided from the first one
+// (it says nothing about this device's prices): see `lastDevicePriceRefresh` in data-model.ts.
 const MAX_WINS = new Set(["lastPriceRefresh", "lastAutoBackup"]);
 
 interface KeyedArray {
@@ -475,6 +479,39 @@ export function recordEntityStamps(settings: Obj, prev: EntityPrints, now: numbe
 		}
 	}
 	return changed;
+}
+
+/* ---------------------------- restoring a backup --------------------------- */
+
+// A restored backup has to be what EVERY device ends up with. Cards are settled by `dateModified`: one brought back with
+// the file's old date loses to the newer copy another device (or GitHub) still holds, and one deleted since the backup
+// goes again, its tombstone being more recent. So every card, wanted card, deck card and target price of the file that
+// differs from what is here now, or is not here at all, is dated `now`. An unchanged one keeps the date it has here:
+// nothing is sent for it, and the "Date modified" sort keeps its order. Lists, decks, wantlists, filters and settings
+// need nothing: the next save stamps what changed. The value history is merged apart (restoreBackup).
+export function dateRestoredEntities(restored: Obj, current: Obj, now: number): void {
+	for (const [coll, spec] of Object.entries(COLLECTIONS)) {
+		if (coll === "valueHistory") continue;
+		if (spec.lww && !spec.stamped) dateRestoredRows(restored[coll], current[coll], spec.keyOf, now);
+		if (!spec.nested) continue;
+		const here = indexArray(current[coll], spec.keyOf);
+		const there = indexArray(restored[coll], spec.keyOf);
+		for (const [field, nested] of Object.entries(spec.nested)) {
+			for (const key of there.keys) dateRestoredRows(there.byKey.get(key)![field], here.byKey.get(key)?.[field], nested.keyOf, now);
+		}
+	}
+}
+
+function dateRestoredRows(restored: unknown, current: unknown, keyOf: (e: Obj) => string, now: number): void {
+	const here = indexArray(current, keyOf);
+	const there = indexArray(restored, keyOf);
+	for (const key of there.keys) {
+		const entity = there.byKey.get(key)!;
+		const kept = here.byKey.get(key);
+		if (kept && sameContent({ ...entity, dateModified: 0 }, { ...kept, dateModified: 0 })) {
+			if (typeof kept.dateModified === "number") entity.dateModified = kept.dateModified;
+		} else entity.dateModified = Math.max(now, modifiedTime(entity) + 1);
+	}
 }
 
 /* ---------------------------------- fusion --------------------------------- */

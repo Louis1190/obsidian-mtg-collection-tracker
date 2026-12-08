@@ -16,6 +16,7 @@ import {
 import { MTGCollectionView } from "../view";
 import { healInboxesInPlace } from "./settings-sync";
 import type MTGCollectionPlugin from "../plugin";
+import { cardColors, cardManaCost } from "../core/card-faces";
 
 // Rows as an EARLIER version of the plugin wrote them: the fields that a migration adds or converts may be
 // missing (hence Partial), and some no longer exist in the current types (foilCount, foil, category
@@ -340,6 +341,47 @@ export async function backfillOracleTextData(this: MTGCollectionPlugin): Promise
 	});
 }
 
+// Rows of a double-faced card written before core/card-faces.ts were stored with no color and no mana cost. A
+// background pass at every start rather than a one-shot flag, because a device on an older version can still add such
+// a row and sync it here. It costs one grouped request the first time a printing is met and nothing afterwards: the
+// answer is in the immutable snapshot cache, also for a card that really is colorless.
+//
+// `dateModified` moves by ONE millisecond: on equal dates the sync merge would keep the EMPTY version of two that
+// differ, and a real edit made anywhere since still wins over the repair. Every device computes the same row.
+
+export async function repairTwoFaceCards(this: MTGCollectionPlugin): Promise<void> {
+	const rows = [...this.settings.collection, ...this.settings.wantlist, ...this.settings.decks.flatMap((d) => d.cards)];
+	const broken = rows.filter((c) => c.scryfallId && c.name.includes(" // ") && (!c.colors?.length || !c.manaCost));
+	if (broken.length === 0) return;
+
+	const snapshots = await this.getScryfallImmutableSnapshots(broken.map((c) => c.scryfallId));
+	let changed = false;
+	for (const card of broken) {
+		const snapshot = snapshots.get(card.scryfallId);
+		if (!snapshot) continue;
+		let repaired = false;
+		const colors = snapshot.card_faces?.[0]?.colors;
+		if (!card.colors?.length && colors?.length) {
+			card.colors = [...colors];
+			repaired = true;
+		}
+		const manaCost = cardManaCost(snapshot);
+		if (!card.manaCost && manaCost) {
+			card.manaCost = manaCost;
+			repaired = true;
+		}
+		if (!repaired) continue;
+		card.dateModified = (card.dateModified ?? 0) + 1;
+		changed = true;
+	}
+
+	if (!changed) return;
+	void this.saveSettings();
+	this.app.workspace.getLeavesOfType(VIEW_TYPE_MTG_COLLECTION).forEach((leaf) => {
+		if (leaf.view instanceof MTGCollectionView) leaf.view.render();
+	});
+}
+
 // One-off catch-up of the price (see DeckCard.priceUsd/etc.,
 // data-model.ts) for decks created before this feature — scoped to decks
 // ONLY, unlike backfillBorderData/backfillOracleTextData just above: a
@@ -433,7 +475,7 @@ export async function migrateEnrichMetadata(this: MTGCollectionPlugin) {
 		const scry = enrichMap.get(card.scryfallId);
 		if (!scry) return;
 		card.artist = scry.artist ?? "";
-		card.colors = scry.colors ?? [];
+		card.colors = cardColors(scry);
 		card.manaValue = scry.cmc ?? 0;
 		card.releasedAt = scry.released_at ?? "";
 	});
@@ -542,7 +584,7 @@ export async function migrateEnrichDeckMetadata(this: MTGCollectionPlugin) {
 		const scry = enrichMap.get(card.scryfallId);
 		if (!scry) return;
 		card.artist = scry.artist ?? "";
-		card.colors = scry.colors ?? [];
+		card.colors = cardColors(scry);
 		card.manaValue = scry.cmc ?? 0;
 		card.artCropUrl = getArtCropUrl(scry);
 		card.keywords = scry.keywords ?? [];

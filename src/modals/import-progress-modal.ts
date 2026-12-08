@@ -1,5 +1,6 @@
 import { Modal, App, Notice } from "obsidian";
 import { applyModalOpenAnimation, addModalCloseButton, closeModalAnimated } from "../ui/modal-animation";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /*  Import modal (CSV import progress)                                       */
@@ -73,14 +74,14 @@ export class DecklistImportResultModal extends Modal {
 		contentEl.createEl("h2", { text: "Decklist import" });
 		contentEl.createEl("p", {
 			cls: "mtg-status",
-			text: `Added ${this.added} card(s) to "${this.deckName}".`,
+			text: `Added ${formatCount(this.added)} card(s) to "${this.deckName}".`,
 		});
 		contentEl.createEl("p", {
 			cls: "mtg-status",
 			text:
 				this.unresolved.length === 1
 					? "1 line could not be matched to a card on Scryfall:"
-					: `${this.unresolved.length} lines could not be matched to a card on Scryfall:`,
+					: `${formatCount(this.unresolved.length)} lines could not be matched to a card on Scryfall:`,
 		});
 		const list = contentEl.createEl("ul", { cls: "mtg-decklist-unresolved-list" });
 		this.unresolved.forEach((line) => list.createEl("li", { text: line }));

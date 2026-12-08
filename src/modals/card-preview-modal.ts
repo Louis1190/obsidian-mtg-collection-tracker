@@ -7,6 +7,7 @@ import type { ScryfallImmutableSnapshot } from "../api/scryfall";
 import { buildCardTextInfo, getImageUrl } from "../api/scryfall";
 import { renderManaCostIcons, renderTextWithManaSymbols, renderCardDescriptionFaces } from "../ui/card-detail-fx";
 import { formatMoney } from "../core/price";
+import { groupThousands } from "../core/number-format";
 // RARITY_SOLID_COLORS (not RARITY_COLORS/getRarityColor, api/scryfall.ts —
 // verified via a harness against real Obsidian light theme before shipping,
 // see that constant's own comment): getRarityColor's "common" is pure
@@ -148,6 +149,6 @@ export class CardPreviewModal extends Modal {
 			directionClass === "is-up" ? "arrow-up" : "arrow-down"
 		);
 		const sign = this.mover.changePct > 0 ? "+" : "";
-		changeEl.createSpan({ text: `${sign}${this.mover.changePct.toFixed(1)}%` });
+		changeEl.createSpan({ text: `${sign}${groupThousands(this.mover.changePct.toFixed(1))}%` });
 	}
 }

@@ -12,6 +12,7 @@ import type { CollectionList } from "./data-model";
 import { formatMoney, getCardPriceNumber, type PricedCard, type PriceCurrency } from "./price";
 import { savedPictureUris } from "./scryfall-images";
 import { countsAsHeld, goalOfSlots, heldSlots, slotOf, type SetSize } from "./set-progress";
+import { formatCount } from "./number-format";
 
 // The cards a list linked to a set still misses, and what they cost. The pure half: it takes the card list of the set (as Scryfall gives it) and the
 // person's cards. No network, no Obsidian.
@@ -273,9 +274,9 @@ export function arrangeMissing(missing: readonly MissingCard[], how: MissingArra
 // The right-hand side of a group's header: "12 cards · $84.20", and what the sum leaves out.
 export function describeMissingGroup(group: Pick<MissingGroup, "cards" | "cost" | "unpriced">, currency: PriceCurrency): string {
 	const count = group.cards.length;
-	const cards = `${count} card${count === 1 ? "" : "s"}`;
+	const cards = `${formatCount(count)} card${count === 1 ? "" : "s"}`;
 	if (group.unpriced === count) return `${cards} · no price`;
-	const without = group.unpriced > 0 ? ` · ${group.unpriced} without a price` : "";
+	const without = group.unpriced > 0 ? ` · ${formatCount(group.unpriced)} without a price` : "";
 	return `${cards} · ${formatMoney(group.cost, currency)}${without}`;
 }
 

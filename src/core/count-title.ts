@@ -1,3 +1,4 @@
+import { formatCount } from "./number-format";
 // Text of the small title placed above the content of a gallery (My Collection /
 // My Decks / My Wantlists: "Lists: 12 lists" at rest, "Lists: 3 of 12 lists
 // match" as soon as a search is typed) and, from inside an open
@@ -21,8 +22,8 @@ export function formatCountTitle(
 	const title = `${noun.charAt(0).toUpperCase()}${noun.slice(1)}s`;
 	const one = total === 1;
 	const label = one ? noun : `${noun}s`;
-	if (!filtering) return `${title}: ${total} ${label}`;
-	return `${title}: ${matched} of ${total} ${label} ${one ? "matches" : "match"}`;
+	if (!filtering) return `${title}: ${formatCount(total)} ${label}`;
+	return `${title}: ${formatCount(matched)} of ${formatCount(total)} ${label} ${one ? "matches" : "match"}`;
 }
 
 // The count at the right of the results header of the "Change printing" window ("12 printings",
@@ -32,5 +33,5 @@ export function formatCountTitle(
 export function formatPrintingsCount(shown: number, total: number, filtering: boolean): string {
 	if (total === 0) return filtering ? "0 of 0 printings" : "";
 	const label = total === 1 ? "printing" : "printings";
-	return filtering ? `${shown} of ${total} ${label}` : `${total} ${label}`;
+	return filtering ? `${formatCount(shown)} of ${formatCount(total)} ${label}` : `${formatCount(total)} ${label}`;
 }

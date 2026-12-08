@@ -123,6 +123,8 @@ export function makeDevice(fs: FakeFs) {
 		persistChain: Promise.resolve(),
 		externalCheckQueued: false,
 		mergeWrites: [] as number[],
+		mergeWriteHeld: false,
+		mergeCatchUpUsed: false,
 		settingsLoaded: false,
 		saveFailed: false,
 		saveRetryTimer: null,

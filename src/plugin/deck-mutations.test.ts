@@ -401,6 +401,39 @@ describe("changeDeckCardPrinting", () => {
 		expect(cardsOf(q)).toHaveLength(2);
 	});
 
+	const covered = (cards: Obj[], coverCardId?: string) => plugin([deck("d1", cards, { coverCardId })]);
+	const coverOfDeck = (p: TestPlugin) => p.settings.decks[0].coverCardId;
+
+	it("takes the deck's chosen cover along to the new printing", () => {
+		const p = covered([dc("s1"), dc("s9")], "s1");
+		p.changeDeckCardPrinting("d1", "s1", "mainboard", scry("s2"));
+		expect(coverOfDeck(p)).toBe("s2");
+	});
+
+	it("takes it along when the change merges into a row already there", () => {
+		const p = covered([dc("s1", { count: 2 }), dc("s2")], "s1");
+		p.changeDeckCardPrinting("d1", "s1", "mainboard", scry("s2"));
+		expect(cardsOf(p)).toHaveLength(1);
+		expect(coverOfDeck(p)).toBe("s2");
+	});
+
+	it("leaves the cover while another row holds the old printing, and moves it with the last one", () => {
+		const p = covered([dc("s1"), dc("s1", { category: "sideboard" })], "s1");
+		p.changeDeckCardPrinting("d1", "s1", "mainboard", scry("s2"));
+		expect(coverOfDeck(p)).toBe("s1");
+		p.changeDeckCardPrinting("d1", "s1", "sideboard", scry("s3"));
+		expect(coverOfDeck(p)).toBe("s3");
+	});
+
+	it("leaves the cover alone for another card, and chooses none where there was none", () => {
+		const p = covered([dc("s1"), dc("s9")], "s9");
+		p.changeDeckCardPrinting("d1", "s1", "mainboard", scry("s2"));
+		expect(coverOfDeck(p)).toBe("s9");
+		const q = covered([dc("s1")]);
+		q.changeDeckCardPrinting("d1", "s1", "mainboard", scry("s2"));
+		expect(coverOfDeck(q)).toBeUndefined();
+	});
+
 	it("ignores an unknown deck, card or board", () => {
 		const p = plugin([deck("d1", [dc("s1")])]);
 		p.changeDeckCardPrinting("nope", "s1", "mainboard", scry("s2"));
@@ -717,5 +750,23 @@ describe("deck card changes and the sync merge", () => {
 			const changed = cardsOf(p)[0];
 			expect(changed.dateModified, name).toBe(NOW);
 		}
+	});
+});
+
+// The grading and the custom price of a copy follow it between the collection and a deck (since 2026-12-08).
+describe("graded copies between the collection and a deck", () => {
+	const grading = { gradingCompany: "PSA", gradingGrade: 10, customPrice: "250" };
+
+	it("a graded copy put in a deck is still graded there", () => {
+		const p = plugin();
+		p.addCollectionCardToDeck(colCard({ scryfallId: "s1", ...grading }) as never, "d1");
+		expect(p.settings.decks[0].cards[0]).toMatchObject(grading);
+	});
+
+	it("a graded deck card copied to a list is still graded there", async () => {
+		fetchMock.mockResolvedValue(new Map([["s1", scry("s1")]]));
+		const p = plugin([deck("d1", [dc("s1", grading)])], { lists: [{ id: "l1", name: "L", dateCreated: 1 }], collection: [] });
+		expect(await p.copyDeckCardToList("d1", "s1", "mainboard", "l1")).toBe(true);
+		expect(p.settings.collection[0]).toMatchObject(grading);
 	});
 });

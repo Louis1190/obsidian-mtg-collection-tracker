@@ -129,6 +129,17 @@ describe("registerCardSwipeNav", () => {
 		expect(go).toHaveBeenCalledTimes(1);
 	});
 
+	it("ignores a gesture that starts over the price alert panel, beside its field too", () => {
+		const panel = document.createElement("div");
+		panel.className = "mtg-price-alert-pop";
+		const note = document.createElement("div");
+		panel.appendChild(note);
+		contentEl.appendChild(panel);
+		swipe(note, LEFT.from, LEFT.to);
+		swipe(panel, LEFT.to, LEFT.from);
+		expect(go).not.toHaveBeenCalled();
+	});
+
 	it("ignores a gesture that starts in a text field", () => {
 		swipe(input, LEFT.from, LEFT.to);
 		expect(go).not.toHaveBeenCalled();

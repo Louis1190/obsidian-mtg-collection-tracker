@@ -9,6 +9,7 @@ import {
 	CONDITIONS,
 	getCondition,
 } from "../core/card-model";
+import { addCoverCopyrightIfShown, addCoverCredit, COVER_ART_CLASS } from "../ui/cover-credit";
 import { openPickerMenu } from "../ui/picker-menu";
 import { createConditionIcon, createFlagImg, createLanguageIcon } from "../ui/option-icons";
 import { getRarityColor, applySvgColor, toCsvField } from "../api/scryfall";
@@ -39,7 +40,7 @@ import {
 	displayedPriceOf,
 	cardValue,
 	formatMoney,
-	resolveDeckCoverImage,
+	resolveDeckCover,
 	toDeckPricedCard,
 } from "../core/price";
 import {
@@ -74,6 +75,7 @@ import { importCsvFile, importDecklistFile } from "./file-import";
 import { CopyCardModal } from "../modals/copy-card-modal";
 import type { MTGCollectionView } from "../view";
 import { setSvgMarkup } from "../ui/svg-markup";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /*  My Decks: section/grid/detail rendering (incl. Stacks view + board
@@ -163,7 +165,7 @@ export function renderDeckBoardTabs(this: MTGCollectionView, deck: Deck, contain
 		tabEls.push(btn);
 		btn.toggleClass("is-active", this.deckActiveBoard === tab.value);
 		btn.createSpan({ cls: "mtg-deck-board-tab-label", text: tab.label });
-		btn.createSpan({ cls: "mtg-deck-board-tab-count", text: `(${count})` });
+		btn.createSpan({ cls: "mtg-deck-board-tab-count", text: `(${formatCount(count)})` });
 		btn.addEventListener("click", () => {
 			if (this.deckActiveBoard === tab.value) return;
 			tabEls.forEach((el) => el.removeClass("is-active"));
@@ -189,7 +191,7 @@ export function renderDeckBulkActionsBar(this: MTGCollectionView,
 
 	bar.createSpan({
 		cls: "mtg-bulk-actions-count",
-		text: `${this.selectedDeckCardIds.size} selected`,
+		text: `${formatCount(this.selectedDeckCardIds.size)} selected`,
 	});
 
 	const selectionUtils = bar.createDiv({ cls: "mtg-bulk-selection-utils" });
@@ -398,7 +400,7 @@ export function renderDeckBulkActionsBar(this: MTGCollectionView,
 			const count = this.selectedDeckCardIds.size;
 			this.plugin.bulkSetDeckCardCount(deckId, selectedIds(), Number(input.value));
 			new Notice(
-				`Quantity set to ${Math.max(1, Math.floor(Number(input.value)) || 1)} for ${count} card(s).`
+				`Quantity set to ${formatCount(Math.max(1, Math.floor(Number(input.value)) || 1))} for ${formatCount(count)} card(s).`
 			);
 			this.render();
 		};
@@ -479,7 +481,7 @@ export function renderDeckBulkActionsBar(this: MTGCollectionView,
 			const count = this.selectedDeckCardIds.size;
 			this.plugin.bulkRemoveDeckCards(deckId, selectedIds());
 			this.selectedDeckCardIds.clear();
-			new Notice(`Removed ${count} card(s) from the deck.`);
+			new Notice(`Removed ${formatCount(count)} card(s) from the deck.`);
 			this.render();
 		});
 		cancelBtn.addEventListener("click", () => this.render());
@@ -512,7 +514,7 @@ export function copyDeckSelectionTxt(this: MTGCollectionView, deckId: string) {
 	const count = this.selectedDeckCardIds.size;
 	navigator.clipboard
 		.writeText(this.deckSelectionTxtLines(deckId))
-		.then(() => new Notice(`Copied ${count} card(s) to clipboard.`))
+		.then(() => new Notice(`Copied ${formatCount(count)} card(s) to clipboard.`))
 		.catch(() => new Notice("Could not copy to clipboard."));
 }
 
@@ -556,28 +558,34 @@ export function decksToTxtLines(this: MTGCollectionView, decks: Deck[]): string 
 // convention as c.priceUsd in buildListCsvString, never formatted/converted),
 // not the foil-aware value already resolved according to the finish (what
 // toDeckPricedCard/formatCardPrice compute for display).
+// Board, Function and Owned are what only a deck says of a card: Function holds the one set BY HAND (the commander is
+// one of them), left empty where the plugin works it out itself, so that a card imported back is not frozen on it.
 
 export function buildDeckCsvString(this: MTGCollectionView, entries: { card: DeckCard; deckName: string }[]): string {
 	const header =
-		"Name,Set,SetCode,CollectorNumber,Rarity,Count,Finish,Language,Condition,PriceUsd,Deck,GradingCompany,GradingGrade,GradingLabel,CustomPrice\n";
+		"Name,Set,SetCode,CollectorNumber,Rarity,Count,Finish,Language,Condition,PriceUsd,Deck,GradingCompany,GradingGrade,GradingLabel,CustomPrice,Board,Function,Owned,ScryfallId\n";
 	const rows = entries
 		.map(({ card: c, deckName }) =>
 			[
 				toCsvField(c.name),
 				toCsvField(c.setName),
-				c.setCode,
-				c.collectorNumber,
-				c.rarity,
+				toCsvField(c.setCode),
+				toCsvField(c.collectorNumber),
+				toCsvField(c.rarity),
 				c.count,
-				getDeckCardFinish(c),
-				getDeckCardLanguage(c),
-				getDeckCardCondition(c),
-				c.priceUsd ?? "",
+				toCsvField(getDeckCardFinish(c)),
+				toCsvField(getDeckCardLanguage(c)),
+				toCsvField(getDeckCardCondition(c)),
+				toCsvField(c.priceUsd),
 				toCsvField(deckName),
-				c.gradingCompany ?? "",
+				toCsvField(c.gradingCompany),
 				c.gradingGrade ?? "",
-				toCsvField(c.gradingLabel ?? ""),
-				toCsvField(c.customPrice ?? ""),
+				toCsvField(c.gradingLabel),
+				toCsvField(c.customPrice),
+				toCsvField(getDeckCardCategory(c)),
+				toCsvField(c.deckFunctionOverride),
+				isDeckCardOwned(c) ? "yes" : "no",
+				toCsvField(c.scryfallId),
 			].join(",")
 		)
 		.join("\n");
@@ -631,7 +639,7 @@ export function copyDeckTxt(this: MTGCollectionView, deckId: string) {
 	const cardCount = deck?.cards.length ?? 0;
 	navigator.clipboard
 		.writeText(this.deckTxtLines(deckId))
-		.then(() => new Notice(`Copied ${cardCount} card(s) to clipboard.`))
+		.then(() => new Notice(`Copied ${formatCount(cardCount)} card(s) to clipboard.`))
 		.catch(() => new Notice("Could not copy to clipboard."));
 }
 
@@ -687,7 +695,7 @@ export function renderDecksSection(this: MTGCollectionView) {
 		this.headerStatsEl.setText("");
 	} else {
 		this.headerTitleEl.setText("Decks");
-		this.headerStatsEl.setText(`${decks.length} decks · ${totalCards} cards`);
+		this.headerStatsEl.setText(`${formatCount(decks.length)} decks · ${formatCount(totalCards)} cards`);
 	}
 
 	if (this.openDeckId) {
@@ -802,12 +810,13 @@ export function renderDeckGrid(this: MTGCollectionView) {
 		// Manual choice (Deck.coverCardId, "Cover image" of
 		// DeckSettingsModal harmonized on ListSettingsModal) otherwise automatic
 		// fallback (the deck's Commander, otherwise the 1st card — see
-		// resolveDeckCoverImage/pickDeckCoverImage, core/price.ts) rather than
+		// resolveDeckCover/pickDeckCover, core/price.ts) rather than
 		// just the 1st card with an image found in deck.cards.
-		const cover = resolveDeckCoverImage(deck.cards, deck.coverCardId);
-		if (cover) {
+		const cover = resolveDeckCover(deck.cards, deck.coverCardId);
+		if (cover.image) {
+			tile.addClass(COVER_ART_CLASS);
 			const bg = tile.createDiv({ cls: "mtg-set-tile-bg" });
-			bg.style.backgroundImage = `linear-gradient(180deg, rgba(0,0,0,0.15), rgba(0,0,0,0.85)), url("${cover}")`;
+			bg.style.backgroundImage = `linear-gradient(180deg, rgba(0,0,0,0.15), rgba(0,0,0,0.85)), url("${cover.image}")`;
 		}
 		const content = tile.createDiv({ cls: "mtg-set-tile-content" });
 
@@ -842,7 +851,7 @@ export function renderDeckGrid(this: MTGCollectionView) {
 			: undefined;
 		textParent.createDiv({
 			cls: "mtg-set-tile-meta",
-			text: `${formatLabel ? formatLabel + " · " : ""}${deck.cards.length} unique · ${totalQty} cards`,
+			text: `${formatLabel ? formatLabel + " · " : ""}${formatCount(deck.cards.length)} unique · ${formatCount(totalQty)} cards`,
 		});
 		// Color pips of the deck (union of the colors of its cards, see
 		// deckColorIdentity) — same official Scryfall symbols as everywhere else
@@ -866,11 +875,13 @@ export function renderDeckGrid(this: MTGCollectionView) {
 		// The deck's value and how it moved, in the same place as a list tile's (every board, like the header).
 		const tileCurrency = this.plugin.settings.priceCurrency;
 		const tileCards = pricedDeckCards(deck);
-		const tileValue = textParent.createDiv({
+		const foot = textParent.createDiv({ cls: "mtg-set-tile-foot" });
+		const tileValue = foot.createDiv({
 			cls: "mtg-set-tile-value",
 			text: formatMoney(tileCards.reduce((sum, c) => sum + cardValue(c, tileCurrency), 0), tileCurrency),
 		});
 		renderPriceTrend(this.plugin, tileValue, tileCards, tileCurrency);
+		if (cover.image) addCoverCredit(foot, cover.artist);
 
 		const isSelected = this.selectedDeckIds.has(deck.id);
 		if (this.deckGallerySelectMode) {
@@ -906,6 +917,7 @@ export function renderDeckGrid(this: MTGCollectionView) {
 			});
 		}
 	});
+	addCoverCopyrightIfShown(this.bodyEl, grid);
 }
 
 // Bulk actions bar of the "My Decks" grid — same structure as
@@ -916,7 +928,7 @@ export function renderDeckGalleryBulkActionsBar(this: MTGCollectionView, contain
 
 	bar.createSpan({
 		cls: "mtg-bulk-actions-count",
-		text: `${this.selectedDeckIds.size} selected`,
+		text: `${formatCount(this.selectedDeckIds.size)} selected`,
 	});
 
 	const selectionUtils = bar.createDiv({ cls: "mtg-bulk-selection-utils" });
@@ -987,7 +999,7 @@ export function renderDeckGalleryBulkActionsBar(this: MTGCollectionView, contain
 						const count = this.selectedDeckIds.size;
 						navigator.clipboard
 							.writeText(this.decksToTxtLines(selectedDecks()))
-							.then(() => new Notice(`Copied ${count} deck(s) to clipboard.`))
+							.then(() => new Notice(`Copied ${formatCount(count)} deck(s) to clipboard.`))
 							.catch(() => new Notice("Could not copy to clipboard."));
 					},
 				},
@@ -1037,7 +1049,7 @@ export function renderDeckGalleryBulkActionsBar(this: MTGCollectionView, contain
 			const count = this.selectedDeckIds.size;
 			this.plugin.bulkDeleteDecks(Array.from(this.selectedDeckIds));
 			this.selectedDeckIds.clear();
-			new Notice(`Deleted ${count} deck(s).`);
+			new Notice(`Deleted ${formatCount(count)} deck(s).`);
 			this.render();
 		});
 		cancelBtn.addEventListener("click", () => this.render());
@@ -1074,15 +1086,15 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 
 	// See renderListDetail for the full reasoning — the back button
 	// and the title row now share a single container
-	// (.mtg-detail-header-banner). resolveDeckCoverImage, already used by
+	// (.mtg-detail-header-banner). resolveDeckCover, already used by
 	// renderDeckGrid for this deck's tile, reused here to get the same image.
 	const headerBanner = stickyHeader.createDiv({ cls: "mtg-detail-header-banner" });
-	const coverImage = resolveDeckCoverImage(deck.cards, deck.coverCardId);
+	const coverImage = resolveDeckCover(deck.cards, deck.coverCardId).image;
 	if (coverImage) {
 		const bannerBg = headerBanner.createDiv({ cls: "mtg-detail-banner-bg" });
 		bannerBg.style.backgroundImage = `url("${coverImage}")`;
 		headerBanner.createDiv({ cls: "mtg-detail-banner-scrim" });
-		// The title and its stats sit on the dark scrim: `.theme-light` has to know there is one (styles.css, `.has-cover`).
+		// The title and its stats sit on the dark scrim: `.mtg-scheme-light` has to know there is one (styles.css, `.has-cover`).
 		headerBanner.addClass("has-cover");
 	}
 
@@ -1118,7 +1130,7 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 	const deckValue = pricedCards.reduce((s, c) => s + cardValue(c, currency), 0);
 	const { valueLine } = renderDetailStats(
 		titleInfo,
-		`${deckFormatLabel ? deckFormatLabel + " · " : ""}${deck.cards.length} unique · ${totalDeckQty} cards`,
+		`${deckFormatLabel ? deckFormatLabel + " · " : ""}${formatCount(deck.cards.length)} unique · ${formatCount(totalDeckQty)} cards`,
 		formatMoney(deckValue, currency)
 	);
 	renderPriceTrend(this.plugin, valueLine, pricedCards, currency);
@@ -1502,7 +1514,7 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 			const totalQty = fullGroupCards.reduce((s, c) => s + c.count, 0);
 			rightEl.createSpan({
 				cls: "mtg-group-header-count",
-				text: `${fullGroupCards.length} unique · ${totalQty} ${totalQty === 1 ? "card" : "cards"}`,
+				text: `${formatCount(fullGroupCards.length)} unique · ${formatCount(totalQty)} ${totalQty === 1 ? "card" : "cards"}`,
 			});
 			const chevronEl = rightEl.createDiv({ cls: "mtg-group-header-chevron" });
 			setIcon(chevronEl, "chevron-down");
@@ -1614,7 +1626,7 @@ export function renderDeckStacksView(this: MTGCollectionView, container: HTMLEle
 		// lines rather than a single sentence, Archidekt style.
 		const statsRow = header.createDiv({ cls: "mtg-deck-stack-header-stats" });
 		const totalQty = cardGroup.cards.reduce((s, c) => s + c.count, 0);
-		statsRow.createSpan({ text: `Qty: ${totalQty}` });
+		statsRow.createSpan({ text: `Qty: ${formatCount(totalQty)}` });
 		const priceEl = statsRow.createSpan();
 		// Price: real persisted field on DeckCard (see "Data model notes",
 		// CLAUDE.md, 2026-09-02) — undefined = not yet caught up by

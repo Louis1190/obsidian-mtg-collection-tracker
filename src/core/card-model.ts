@@ -1,4 +1,6 @@
 import { currentPictureUrl } from "./scryfall-images";
+import { DECK_FUNCTION_CATEGORIES } from "./deck-function";
+import type { DeckCardCategory } from "./data-model";
 
 /* -------------------------------------------------------------------------- */
 /*  Types                                                                      */
@@ -184,6 +186,27 @@ export interface CollectionCard {
 	oracleText?: string;
 }
 
+// What sets one copy apart from the others of its printing beyond finish, language and condition: its grade and its custom
+// price. Two rows join only when this is the same, else one of them loses it or hands it to copies that never had it.
+// A company alone says nothing: the grading window records one even when nothing else was entered (see GradingModal).
+export type CopyMark = Pick<CollectionCard, "gradingCompany" | "gradingGrade" | "gradingLabel" | "customPrice">;
+
+export function copyMarkKey(card: CopyMark): string {
+	const graded = card.gradingGrade != null || !!card.gradingLabel;
+	return JSON.stringify([
+		graded ? [card.gradingCompany ?? "", card.gradingGrade ?? null, card.gradingLabel ?? ""] : null,
+		card.customPrice ?? "",
+	]);
+}
+
+// The key of an ordinary copy: what "Add cards", a decklist and an acquired wanted card bring.
+export const NO_COPY_MARK = copyMarkKey({});
+
+// The mark of a copy, to put on the row that receives it.
+export function copyMarkOf({ gradingCompany, gradingGrade, gradingLabel, customPrice }: CopyMark): CopyMark {
+	return { gradingCompany, gradingGrade, gradingLabel, customPrice };
+}
+
 // Same shape as CollectionCard, without condition/language: a wanted card isn't
 // owned yet, so its physical state makes no sense here. finish and price remain
 // useful (one may specifically want a foil version, and the price helps assess
@@ -346,6 +369,26 @@ export function parseCustomPriceValue(raw: string | undefined): string {
 	return /^[-\u2013\u2014\u2212]+$/.test(v) ? "" : v;
 }
 
+// The three things a deck's CSV says of a card besides the card itself. Same rule as above: one of the plugin's values or
+// nothing (undefined: the importer then takes its default, mainboard, automatic function, owned).
+const DECK_BOARDS: readonly DeckCardCategory[] = ["mainboard", "sideboard", "maybeboard"];
+export function parseDeckBoardValue(raw: string | undefined): DeckCardCategory | undefined {
+	const v = (raw ?? "").trim().toLowerCase();
+	return DECK_BOARDS.find((board) => board === v);
+}
+
+export function parseDeckFunctionValue(raw: string | undefined): string | undefined {
+	const v = (raw ?? "").trim().toLowerCase();
+	return DECK_FUNCTION_CATEGORIES.find((label) => label.toLowerCase() === v);
+}
+
+export function parseOwnedValue(raw: string | undefined): boolean | undefined {
+	const v = (raw ?? "").trim().toLowerCase();
+	if (v === "yes" || v === "true" || v === "1") return true;
+	if (v === "no" || v === "false" || v === "0") return false;
+	return undefined;
+}
+
 // The day a card was entered in another tool ("Creation Date" in the export of another collection app: "2026-05-27T23:59:57", no time zone = this device's own),
 // as a timestamp for `dateAdded`, so a card that was entered months ago does not show as added today. Only ISO-style dates are
 // read (a "05/06/2026" cannot be told from the 5th of June or the 6th of May, so it is not guessed), the time of day is optional,
@@ -376,6 +419,12 @@ export function artworkUrl(card: { artCropUrl?: string }): string {
 	return currentPictureUrl(card.artCropUrl ?? "");
 }
 
+// What makes two copies show the same picture: its address without the version stamp at the end, whatever format it was
+// saved in. "" for a card with no picture.
+export function pictureKey(card: { artCropUrl?: string; imageUrl?: string }): string {
+	return (artworkUrl(card) || card.imageUrl || "").split("?")[0];
+}
+
 // True when the card carries the artwork ALONE: `artCropUrl` is filled and is not the
 // whole-card scan (data from before `migrateArtCropUrls` copies `imageUrl` into it, and a
 // printing Scryfall has no art crop for falls back to the scan). The phone detail window
@@ -391,4 +440,25 @@ export const CARD_COPYRIGHT_LINE = "™ & © Wizards of the Coast";
 export function formatArtistCredit(artist: string | undefined): string {
 	const name = (artist ?? "").trim();
 	return name ? `Illustrated by ${name}` : "";
+}
+
+// The same rule where an artwork stands for a list, a deck or an alert (ui/cover-credit.ts): the name alone on the
+// picture, after a brush icon, and one copyright line for all the pictures of the screen.
+export function formatCoverCredit(artist: string | undefined): string {
+	return (artist ?? "").trim();
+}
+
+export const COVER_COPYRIGHT_LINE = `Card art ${CARD_COPYRIGHT_LINE}`;
+
+// A Scryfall id is a UUID. One other value among the 75 of a request makes Scryfall refuse them all, so nothing else is
+// ever sent, and an imported cell holding something else ("N/A", another app's row number) is no id: the card is then
+// looked up by its name.
+const SCRYFALL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function isScryfallId(value: string): boolean {
+	return SCRYFALL_ID.test(value);
+}
+export function parseScryfallIdValue(raw: string | undefined): string {
+	const v = (raw ?? "").trim();
+	// Lower case, as Scryfall writes it: what it answers is matched against this.
+	return isScryfallId(v) ? v.toLowerCase() : "";
 }

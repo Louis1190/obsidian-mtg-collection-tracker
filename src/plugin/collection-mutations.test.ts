@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // collection-mutations.ts imports api/scryfall.ts, which imports `requestUrl` from "obsidian" (types only, no runtime).
 vi.mock("obsidian", () => ({ requestUrl: vi.fn() }));
 
+import { groupByList } from "../core/price";
 import * as collectionMutations from "./collection-mutations";
+import * as priceAlerts from "./price-alerts";
 import { colCard, idsOf, makePlugin, saves, scry, totalCount, wantCard } from "./__tests__/plugin-harness";
 import type { Obj, TestPlugin } from "./__tests__/plugin-harness";
 
@@ -22,7 +24,7 @@ const listA = { id: "lA", name: "Alpha", dateCreated: 2 };
 const listB = { id: "lB", name: "Beta", dateCreated: 3 };
 
 function plugin(collection: Obj[] = [], extra: Obj = {}): TestPlugin {
-	return makePlugin([collectionMutations], { lists: [inbox, listA, listB], collection, ...extra });
+	return makePlugin([collectionMutations, priceAlerts], { lists: [inbox, listA, listB], collection, ...extra });
 }
 const row = (p: TestPlugin, id: string): Obj => p.settings.collection.find((c: Obj) => c.id === id)!;
 
@@ -45,18 +47,18 @@ describe("lists: creating and finding", () => {
 		expect(p.settings.lists.map((l: Obj) => l.name)).toEqual(["Inbox", "Alpha", "Beta", "One", "Two"]);
 	});
 
-	it("getOrCreateListByName returns the list that has that name, else creates it", () => {
+	it("createListWithFreeName makes a new list, numbering a name that is already taken", () => {
 		const p = plugin();
-		expect(p.getOrCreateListByName("Alpha")).toBe(p.settings.lists[1]);
-		expect(p.settings.lists).toHaveLength(3);
-		const created = p.getOrCreateListByName("Gamma");
-		expect(created.name).toBe("Gamma");
-		expect(p.settings.lists).toHaveLength(4);
+		expect(p.createListWithFreeName("Gamma").name).toBe("Gamma");
+		expect(p.createListWithFreeName("Alpha").name).toBe("Alpha (2)");
+		expect(p.createListWithFreeName("Alpha").name).toBe("Alpha (3)");
+		expect(p.settings.lists).toHaveLength(6);
 	});
 
-	it("getOrCreateListByName falls back to 'Unsorted' for an empty name", () => {
+	it("createListWithFreeName falls back to 'Unsorted' for an empty name", () => {
 		const p = plugin();
-		expect(p.getOrCreateListByName("").name).toBe("Unsorted");
+		expect(p.createListWithFreeName("").name).toBe("Unsorted");
+		expect(p.createListWithFreeName("").name).toBe("Unsorted (2)");
 	});
 });
 
@@ -677,5 +679,139 @@ describe("copying and moving a card", () => {
 		p.moveCollectionCardToWantlist("a", "wl1");
 		expect(p.settings.collection).toEqual([]);
 		expect(p.settings.wantlist[0]).toMatchObject({ count: 2, listId: "wl1" });
+	});
+});
+
+describe("the cover outlives the copy it was chosen on", () => {
+	const art = (file: string) => `https://cards.scryfall.io/art/front/a/b/${file}.webp?1`;
+	// Two copies of one print in two languages, and a dearer card the automatic choice would take.
+	const three = () => [
+		colCard({ id: "en", artCropUrl: art("elf"), language: "en", priceUsd: "1" }),
+		colCard({ id: "fr", artCropUrl: art("elf"), language: "fr", priceUsd: "1" }),
+		colCard({ id: "dear", scryfallId: "s9", artCropUrl: art("dragon"), priceUsd: "90" }),
+	];
+	const rows = () => three().map((c) => ({ ...c, listId: "lA" }));
+	const shown = (p: TestPlugin) => groupByList(p.settings.lists, p.settings.collection, "usd").find((g) => g.id === "lA")!.cover.image;
+	const chosen = () => {
+		const p = plugin(rows());
+		p.setListCoverCard("lA", "en");
+		expect(p.settings.lists[1].coverPicture).toBe("https://cards.scryfall.io/art/front/a/b/elf.webp");
+		return p;
+	};
+
+	it.each([
+		["removed", (p: TestPlugin) => p.removeCollectionCard("en")],
+		["removed with others", (p: TestPlugin) => p.bulkRemoveCollectionCards(["en"])],
+		["moved to another list", (p: TestPlugin) => p.moveCollectionCardToList("en", "lB")],
+	])("when that copy is %s, the other copy's picture stays", (_, leave) => {
+		const p = chosen();
+		leave(p);
+		expect(p.settings.collection.some((c: Obj) => c.listId === "lA" && c.id === "en")).toBe(false);
+		expect(shown(p)).toBe(art("elf"));
+	});
+
+	it("goes back to automatic once no copy of the picture is left, and returns with one", () => {
+		const p = chosen();
+		p.bulkRemoveCollectionCards(["en", "fr"]);
+		expect(shown(p)).toBe(art("dragon"));
+		p.settings.collection.push(colCard({ id: "again", listId: "lA", artCropUrl: art("elf"), priceUsd: "1" }) as never);
+		expect(shown(p)).toBe(art("elf"));
+	});
+
+	it("follows its copy to another printing, then the new picture's twin", () => {
+		const p = chosen();
+		p.changeCollectionCardPrinting("en", scry("s2", { image_uris: { normal: "n", art_crop: art("goblin") } } as never));
+		expect(p.settings.lists[1].coverPicture).toBe("https://cards.scryfall.io/art/front/a/b/goblin.webp");
+		p.settings.collection.push(colCard({ id: "twin", listId: "lA", artCropUrl: art("goblin"), priceUsd: "1" }) as never);
+		p.removeCollectionCard("en");
+		expect(shown(p)).toBe(art("goblin"));
+	});
+
+	it("leaves the kept picture alone when another copy changes printing, and forgets it with Automatic", () => {
+		const p = chosen();
+		p.changeCollectionCardPrinting("fr", scry("s2"));
+		expect(p.settings.lists[1].coverPicture).toBe("https://cards.scryfall.io/art/front/a/b/elf.webp");
+		p.setListCoverCard("lA", undefined);
+		expect("coverPicture" in p.settings.lists[1]).toBe(false);
+	});
+
+	it("keeps the picture when Save is pressed on a choice whose copy is gone", () => {
+		const p = chosen();
+		p.removeCollectionCard("en");
+		p.setListCoverCard("lA", "en");
+		expect(shown(p)).toBe(art("elf"));
+	});
+
+	it("shows the same picture on the list's price alert", () => {
+		const p = chosen();
+		p.removeCollectionCard("en");
+		expect(p.listAlertCover("lA", "above").image).toBe(art("elf"));
+	});
+});
+
+describe("a double-faced card, whose color and cost Scryfall only gives per face", () => {
+	it("is stored with those of its front face", () => {
+		const p = plugin([]);
+		const card = scry("d", { colors: undefined, mana_cost: undefined, card_faces: [{ colors: ["U"], mana_cost: "{3}{U}" }, { colors: ["G"] }] });
+		p.addCardToCollection(card, "lA", { finish: "regular", language: "en", condition: "NM" });
+		expect(p.settings.collection[0].colors).toEqual(["U"]);
+		expect(p.settings.collection[0].manaCost).toBe("{3}{U}");
+	});
+});
+
+// A graded copy (PSA, BGS...) and a custom price are part of what tells two rows apart (`copyMarkKey`): until 2026-12-08
+// every path that joined rows lost them or gave them to copies that never had them. docs/history/code-audit-2026-12-08.md.
+describe("graded copies when rows are joined", () => {
+	const slab = (over: Obj = {}) => colCard({ id: "g", listId: "lA", gradingCompany: "PSA", gradingGrade: 10, customPrice: "250", ...over });
+	// What the person owns: how many copies are graded.
+	const graded = (p: TestPlugin) => totalCount(p.settings.collection.filter((c: Obj) => c.gradingCompany === "PSA"));
+
+	it("merging duplicates keeps the graded copy graded", () => {
+		const p = plugin([colCard({ id: "r", listId: "lA", dateAdded: 500 }), slab()]);
+		p.mergeListDuplicates("lA");
+		expect(totalCount(p.settings.collection)).toBe(2);
+		expect(graded(p)).toBe(1);
+	});
+
+	it("moving a graded copy to a list that holds the same card keeps it graded", () => {
+		const p = plugin([colCard({ id: "r", listId: "lB" }), slab()]);
+		p.moveCollectionCardToList("g", "lB");
+		expect(totalCount(p.settings.collection)).toBe(2);
+		expect(graded(p)).toBe(1);
+	});
+
+	it("adding a copy of a card whose row is graded does not make a second graded copy", () => {
+		const p = plugin([slab()]);
+		p.addCardToCollection(scry("s1"), "lA", { finish: "regular", language: "en", condition: "NM" });
+		expect(totalCount(p.settings.collection)).toBe(2);
+		expect(graded(p)).toBe(1);
+	});
+
+	it("still joins two rows graded the same way", () => {
+		const p = plugin([slab({ id: "r", dateAdded: 500, count: 2 }), slab()]);
+		p.mergeListDuplicates("lA");
+		expect(p.settings.collection).toHaveLength(1);
+		expect(graded(p)).toBe(3);
+	});
+
+	it("ignores a company with nothing else entered, which the grading window records by itself", () => {
+		const p = plugin([colCard({ id: "r", listId: "lA" }), colCard({ id: "s", listId: "lA", gradingCompany: "PSA" })]);
+		p.mergeListDuplicates("lA");
+		expect(p.settings.collection).toHaveLength(1);
+	});
+
+	it("tells rows apart by a custom price alone", () => {
+		const p = plugin([colCard({ id: "r", listId: "lA" }), colCard({ id: "s", listId: "lA", customPrice: "40" })]);
+		expect(p.findListDuplicateGroups()).toEqual([]);
+	});
+
+	it("never takes back a graded copy when an add is undone, even twice", () => {
+		const p = plugin([slab()]);
+		const options = { finish: "regular", language: "en", condition: "NM" } as const;
+		p.addCardToCollection(scry("s1"), "lA", options);
+		p.undoAddToCollection("s1", "lA", options, 1);
+		p.undoAddToCollection("s1", "lA", options, 1);
+		expect(totalCount(p.settings.collection)).toBe(1);
+		expect(graded(p)).toBe(1);
 	});
 });

@@ -5,6 +5,7 @@ import { renderSetField } from "./set-link-field";
 import { LEGALITY_SEARCH_FORMATS } from "../core/card-search";
 import { applyModalOpenAnimation, closeModalAnimated, addModalCloseButton } from "../ui/modal-animation";
 import { ImportProgressModal, DecklistImportResultModal } from "./import-progress-modal";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /*  New deck modal                                                            */
@@ -117,9 +118,9 @@ export class NewDeckModal extends Modal {
 			.importDecklistToDeck(deck.id, text, (msg) => modal.setStatus(msg))
 			.then((result) => {
 				const unresolvedMsg =
-					result.unresolved.length > 0 ? `, ${result.unresolved.length} not found` : "";
-				modal.setStatus(`Done: ${result.added} added${unresolvedMsg}.`);
-				new Notice(`Decklist import complete: ${result.added} added${unresolvedMsg}.`);
+					result.unresolved.length > 0 ? `, ${formatCount(result.unresolved.length)} not found` : "";
+				modal.setStatus(`Done: ${formatCount(result.added)} added${unresolvedMsg}.`);
+				new Notice(`Decklist import complete: ${formatCount(result.added)} added${unresolvedMsg}.`);
 				// Only opens the detailed report if there is really something to examine
 				// beyond the Notice above — no need to impose a 2nd window when everything
 				// was resolved.
@@ -148,15 +149,16 @@ export class NewDeckModal extends Modal {
 export class NewListModal extends Modal {
 	private plugin: MTGCollectionPlugin;
 	private onCreated: (list: CollectionList) => void;
-	// Only given by the lists' gallery: a way to create several lists at once from a file (see importCsv, no target list).
-	// Absent where this window is opened to pick a destination (Add cards, Copy / Move), which has nothing to import.
-	private onImport?: () => void;
+	// Only given by the lists' gallery: a way to fill new lists from a file (see importCsv, no target list), given the list
+	// this window describes when a name was typed. Absent where this window is opened to pick a destination (Add cards,
+	// Copy / Move), which has nothing to import.
+	private onImport?: (newList?: Pick<CollectionList, "name" | "linkedSet">) => void;
 
 	constructor(
 		app: App,
 		plugin: MTGCollectionPlugin,
 		onCreated: (list: CollectionList) => void,
-		onImport?: () => void
+		onImport?: (newList?: Pick<CollectionList, "name" | "linkedSet">) => void
 	) {
 		super(app);
 		this.plugin = plugin;
@@ -211,14 +213,14 @@ export class NewListModal extends Modal {
 			},
 		});
 
-		// Several lists from one file, same place as the decklist of NewDeckModal: optional, below the name.
+		// A file instead of an empty list, same place as the decklist of NewDeckModal: optional, below the name.
 		if (this.onImport) {
 			const onImport = this.onImport;
 			const importField = this.contentEl.createDiv({ cls: "mtg-search-field" });
 			importField.createEl("label", {
 				text:
-					"Or import a CSV file (optional): each card goes to the list the file names for it " +
-					"(its “List Name” or “List” column), or to a list named after its set.",
+					"Or import a CSV file (optional): into one new list if you type a name above, else into new lists " +
+					"named by the file (“List Name” or “List” column) or by set. Your lists are not changed.",
 			});
 			const importBtn = importField.createEl("button", {
 				text: "Import a CSV file…",
@@ -227,7 +229,8 @@ export class NewListModal extends Modal {
 			// The file picker must open from this very click (a browser refuses one opened later), so the import starts here and
 			// the window closes right after it; the progress window of the import takes over.
 			importBtn.addEventListener("click", () => {
-				onImport();
+				const name = input.value.trim();
+				onImport(name ? { name, linkedSet } : undefined);
 				this.close();
 			});
 		}

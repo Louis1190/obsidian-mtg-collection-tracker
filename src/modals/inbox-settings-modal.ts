@@ -12,6 +12,8 @@ import {
 	addMergeDuplicatesButton,
 	addCopyMoveButtons,
 } from "./entity-settings-controls";
+import { renderListAlertField, type ListAlertField } from "./list-alert-field";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /*  Inbox settings modal ("...")                                              */
@@ -109,6 +111,7 @@ export class InboxSettingsModal extends Modal {
 	private listId: string;
 	private ops: InboxOps;
 	private confirmingClear = false;
+	private alertField: ListAlertField | null = null;
 
 	// `listId` is the id of the Inbox entity, whichever kind (a wantlist's for
 	// "wantlist"): the name is kept from before the wantlist Inbox existed.
@@ -134,11 +137,14 @@ export class InboxSettingsModal extends Modal {
 	}
 
 	close() {
+		this.alertField?.save();
 		closeModalAnimated(this, () => super.close());
 	}
 
 	draw() {
 		const { contentEl } = this;
+		this.alertField?.save();
+		this.alertField = null;
 		contentEl.empty();
 		contentEl.addClass("mtg-list-actions-modal");
 
@@ -155,7 +161,7 @@ export class InboxSettingsModal extends Modal {
 			const cardCount = ops.cards(list.id).length;
 			renderConfirmScreen(contentEl, {
 				title: `Clear ${ops.noun}?`,
-				message: `Are you sure you want to remove all ${cardCount} card(s) from "${list.name}"? The ${ops.noun} itself will be kept. This cannot be undone.`,
+				message: `Are you sure you want to remove all ${formatCount(cardCount)} card(s) from "${list.name}"? The ${ops.noun} itself will be kept. This cannot be undone.`,
 				confirmLabel: "Yes, clear",
 				onConfirm: () => {
 					ops.clear(list.id);
@@ -173,6 +179,8 @@ export class InboxSettingsModal extends Modal {
 		}
 
 		contentEl.createEl("h2", { text: "Inbox settings" });
+
+		this.alertField = renderListAlertField(contentEl, this.plugin, list.id, ops.noun === "list" ? "above" : "below");
 
 		addSectionTitle(contentEl, "Actions");
 

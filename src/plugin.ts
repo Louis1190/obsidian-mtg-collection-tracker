@@ -29,6 +29,7 @@ import * as scryfallCache from "./plugin/scryfall-cache";
 import * as setSizes from "./plugin/set-sizes";
 import * as setCards from "./plugin/set-cards";
 import type { SetSizes } from "./core/set-progress";
+import type { CardIdentity } from "./core/price-alerts";
 import type { SetCardsRequest, SetOutline } from "./plugin/set-cards";
 import type { ScryfallCard } from "./api/scryfall";
 import * as cacheHygiene from "./plugin/cache-hygiene";
@@ -41,6 +42,7 @@ import * as priceTrend from "./plugin/price-trend";
 import * as exchangeRate from "./plugin/exchange-rate";
 import * as priceRefresh from "./plugin/price-refresh";
 import * as valueHistory from "./plugin/value-history";
+import * as priceAlerts from "./plugin/price-alerts";
 import * as lifecycle from "./plugin/lifecycle";
 import * as backup from "./plugin/backup";
 import * as settingsSync from "./plugin/settings-sync";
@@ -51,6 +53,7 @@ import * as wantlistMutations from "./plugin/wantlist-mutations";
 import * as deckMutations from "./plugin/deck-mutations";
 import * as importExport from "./plugin/import-export";
 import { setSvgMarkup } from "./ui/svg-markup";
+import { refreshAppearanceRoots, setAppearanceSource } from "./ui/color-scheme";
 
 
 /* -------------------------------------------------------------------------- */
@@ -178,6 +181,7 @@ export default class MTGCollectionPlugin extends Plugin {
 	// prices/legalities — see its own comment for why.
 	scryfallImmutableCache: Map<string, ScryfallImmutableSnapshot | null> = new Map();
 	scryfallImmutableInFlight: Map<string, Promise<ScryfallImmutableSnapshot | null>> = new Map();
+	cardIdentityCache: Map<string, CardIdentity> = new Map();
 	// The in-flight promises that belong to a neighbour prefetch (prefetchScryfallImmutableSnapshots): one of them answering `null`
 	// is a failed batch, not a verdict on the card, so a waiter asks again.
 	scryfallPrefetchPromises: WeakSet<Promise<ScryfallImmutableSnapshot | null>> = new WeakSet();
@@ -298,6 +302,10 @@ export default class MTGCollectionPlugin extends Plugin {
 	persistChain: Promise<void> = Promise.resolve();
 	externalCheckQueued = false;
 	mergeWrites: number[] = [];
+	// A merged state the anti-loop safeguard kept from being written, and whether its one late write has been used since
+	// the last local change (see checkForExternalChange).
+	mergeWriteHeld = false;
+	mergeCatchUpUsed = false;
 	settingsLoaded = false;
 	saveFailed = false;
 	saveRetryTimer: number | null = null;
@@ -310,6 +318,10 @@ export default class MTGCollectionPlugin extends Plugin {
 	recentlyAddedWantlistCardIds = new Set<string>();
 	async onload() {
 		await this.loadSettings();
+		// The colour scheme and the accent of every view and window are read from the settings at the moment they are drawn
+		// (ui/color-scheme.ts); Obsidian switching its own scheme re-applies them to what is open.
+		setAppearanceSource(() => this.settings);
+		this.registerEvent(this.app.workspace.on("css-change", () => this.refreshAppearance()));
 		// Reloads the legalities cache persisted by a previous session (see
 		// loadPersistedLegalitiesCache) before maybeAutoRefreshLegalities further
 		// down, without which the latter would see no fresh entry and would
@@ -402,10 +414,14 @@ export default class MTGCollectionPlugin extends Plugin {
 		// further down: this pass never calls Scryfall (a purely local file write), so there is nothing to
 		// serialize with the 4 network passes that follow.
 		this.registerInterval(window.setInterval(() => void this.maybeAutoBackup(), 60 * 60 * 1000));
-		void this.maybeAutoBackup();
+		// Once the vault is loaded: it decides from the files of the backup folder.
+		this.app.workspace.onLayoutReady(() => void this.backupAtStartup());
 
 		void (async () => {
 			await this.maybeAutoRefreshPrices();
+			// A refresh just above has already told what it found; this also covers a start with nothing to refresh (an
+			// alert, or a card, that another device brought since the last time).
+			this.announcePriceAlerts();
 			await this.maybeAutoRefreshLegalities();
 			// One-off catch-up of border/frame (see backfillBorderData) — no hourly
 			// interval unlike the legalities above: once the whole collection is
@@ -415,6 +431,8 @@ export default class MTGCollectionPlugin extends Plugin {
 			// separate call rather than merged with backfillBorderData, see its own
 			// comment.
 			await this.backfillOracleTextData();
+			// Colors and mana cost that double-faced cards were stored without (see repairTwoFaceCards).
+			await this.repairTwoFaceCards();
 			// One-off catch-up of the price for existing decks (see
 			// backfillDeckCardPrices) — unlike maybeAutoRefreshPrices at the very top
 			// of this chain (gated by the configured interval, never guaranteed to run
@@ -426,6 +444,7 @@ export default class MTGCollectionPlugin extends Plugin {
 	}
 
 	onunload() {
+		setAppearanceSource(null);
 		// Immediately writes any save still pending (see saveSettings): without
 		// it, disabling the plugin within the debounce window would lose the last
 		// change.
@@ -486,15 +505,12 @@ export default class MTGCollectionPlugin extends Plugin {
 		this.collectionRibbonIconEl = el;
 	}
 
-	// Applies the accent color chosen in the settings to all the currently
-	// open collection views.
-	refreshAccentColor() {
-		this.app.workspace.getLeavesOfType(VIEW_TYPE_MTG_COLLECTION).forEach((leaf) => {
-			const view = leaf.view;
-			if (view instanceof MTGCollectionView) {
-				view.applyAccentColor();
-			}
-		});
+	// Applies the colour scheme and the accent chosen in the settings to everything of the plugin that is open: its views, its windows and
+	// its menus (ui/color-scheme.ts). Called after a change of either setting, a restored backup and when Obsidian changes its own scheme.
+	refreshAppearance() {
+		const docs = new Set<Document>([activeDocument]);
+		this.app.workspace.getLeavesOfType(VIEW_TYPE_MTG_COLLECTION).forEach((leaf) => docs.add(leaf.view.containerEl.ownerDocument));
+		refreshAppearanceRoots(docs);
 	}
 
 	// Applies settings.hideObsidianMobileBars to all the currently open
@@ -574,6 +590,7 @@ export default class MTGCollectionPlugin extends Plugin {
 	fetchCardLegalities = scryfallCache.fetchCardLegalities;
 	getScryfallImmutableSnapshot = scryfallCache.getScryfallImmutableSnapshot;
 	getScryfallImmutableSnapshots = scryfallCache.getScryfallImmutableSnapshots;
+	getCardIdentities = scryfallCache.getCardIdentities;
 	prefetchScryfallImmutableSnapshots = scryfallCache.prefetchScryfallImmutableSnapshots;
 	prefetchCardTextNeighbors = scryfallCache.prefetchCardTextNeighbors;
 	prefetchNeighborImages = neighborPrefetch.prefetchNeighborImages;
@@ -650,6 +667,23 @@ export default class MTGCollectionPlugin extends Plugin {
 	recordCollectionValue = valueHistory.recordCollectionValue;
 	seedValueHistory = valueHistory.seedValueHistory;
 
+	// -- Target prices set on cards, and telling when they are reached (src/plugin/price-alerts.ts) --
+	getPriceAlert = priceAlerts.getPriceAlert;
+	setPriceAlert = priceAlerts.setPriceAlert;
+	currentPriceAlerts = priceAlerts.currentPriceAlerts;
+	priceAlertsOverview = priceAlerts.priceAlertsOverview;
+	removePriceAlert = priceAlerts.removePriceAlert;
+	followPriceAlerts = priceAlerts.followPriceAlerts;
+	dropAcquiredPriceAlert = priceAlerts.dropAcquiredPriceAlert;
+	getListAlert = priceAlerts.getListAlert;
+	listAlertFigures = priceAlerts.listAlertFigures;
+	setListAlert = priceAlerts.setListAlert;
+	listAlertsOverview = priceAlerts.listAlertsOverview;
+	listAlertCover = priceAlerts.listAlertCover;
+	dropListAlerts = priceAlerts.dropListAlerts;
+	watchListTotals = priceAlerts.watchListTotals;
+	announcePriceAlerts = priceAlerts.announcePriceAlerts;
+
 	// -- Plugin lifecycle and settings load/save (src/plugin/lifecycle.ts) --
 	activateView = lifecycle.activateView;
 	loadSettings = lifecycle.loadSettings;
@@ -664,6 +698,8 @@ export default class MTGCollectionPlugin extends Plugin {
 	parseBackupFile = backup.parseBackupFile;
 	restoreBackup = backup.restoreBackup;
 	maybeAutoBackup = backup.maybeAutoBackup;
+	backupAtStartup = backup.backupAtStartup;
+	lastBackupHere = backup.lastBackupHere;
 	runAutoBackup = backup.runAutoBackup;
 	pruneAutoBackups = backup.pruneAutoBackups;
 	listBackupFiles = backup.listBackupFiles;
@@ -704,6 +740,7 @@ export default class MTGCollectionPlugin extends Plugin {
 	migrateDeckCommanderCategory = migrations.migrateDeckCommanderCategory;
 	backfillBorderData = migrations.backfillBorderData;
 	backfillOracleTextData = migrations.backfillOracleTextData;
+	repairTwoFaceCards = migrations.repairTwoFaceCards;
 	backfillDeckCardPrices = migrations.backfillDeckCardPrices;
 	migrateCollectionToLists = migrations.migrateCollectionToLists;
 	migrateEnrichMetadata = migrations.migrateEnrichMetadata;
@@ -713,7 +750,7 @@ export default class MTGCollectionPlugin extends Plugin {
 
 	// -- My Collection: cards + lists (src/plugin/collection-mutations.ts) --
 	createListSilent = collectionMutations.createListSilent;
-	getOrCreateListByName = collectionMutations.getOrCreateListByName;
+	createListWithFreeName = collectionMutations.createListWithFreeName;
 	addCardToCollection = collectionMutations.addCardToCollection;
 	changeCollectionCardCount = collectionMutations.changeCollectionCardCount;
 	removeCollectionCard = collectionMutations.removeCollectionCard;

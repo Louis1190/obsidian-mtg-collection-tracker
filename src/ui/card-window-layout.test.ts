@@ -4,6 +4,7 @@ import {
 	CARD_WINDOW_FULL_SCREEN_CLASS,
 	TABLET_FULL_SCREEN_BELOW,
 	applyCardWindowLayout,
+	markCardWithTwoNames,
 	usesFullScreenCardWindow,
 	watchCardWindowLayout,
 } from "./card-window-layout";
@@ -134,5 +135,15 @@ describe("watchCardWindowLayout", () => {
 		stop();
 		modalEl.remove();
 		outside.remove();
+	});
+});
+
+describe("markCardWithTwoNames", () => {
+	it("marks the picture column of a card with two names, and of no other", () => {
+		const column = document.createElement("div");
+		markCardWithTwoNames(column, "Delver of Secrets // Insectile Aberration");
+		expect(column.classList.contains("mtg-card-detail-image-column-two-names")).toBe(true);
+		markCardWithTwoNames(column, "Lightning Bolt");
+		expect(column.classList.contains("mtg-card-detail-image-column-two-names")).toBe(false);
 	});
 });

@@ -15,7 +15,7 @@ vi.mock("obsidian", () => {
 });
 
 import { TFile, TFolder } from "obsidian";
-import { backupFolderPath, exportBackup, listBackupFiles, parseBackupFile, pruneAutoBackups, readBackupFile, restoreBackup, runAutoBackup } from "./backup";
+import { backupFolderPath, exportBackup, lastBackupHere, listBackupFiles, maybeAutoBackup, parseBackupFile, pruneAutoBackups, readBackupFile, restoreBackup, runAutoBackup } from "./backup";
 import type MTGCollectionPlugin from "../plugin";
 
 // The real Obsidian classes have no usable constructor here: we build those of the mock above.
@@ -82,7 +82,7 @@ describe("restoreBackup and the value history", () => {
 			settings: { cardbaseApiKey: "key", valueHistory: current },
 			runSettingsMigrations: vi.fn(async () => {}),
 			saveSettings: vi.fn(async () => {}),
-			refreshAccentColor: vi.fn(),
+			refreshAppearance: vi.fn(),
 			refreshCollectionRibbonIcon: vi.fn(),
 			refreshOpenViews: vi.fn(),
 		};
@@ -119,6 +119,43 @@ describe("restoreBackup and the value history", () => {
 		const plugin = restoring(undefined);
 		await restoreBackup.call(plugin, { valueHistory: [null, { day: "nope" }, point("2026-11-10", 10)] } as never);
 		expect(plugin.settings.valueHistory).toHaveLength(1);
+	});
+});
+
+describe("restoreBackup and the price alerts", () => {
+	const alert = (target: number) => ({ id: "above:s1:regular", scryfallId: "s1", finish: "regular", direction: "above", target, currency: "usd", dateModified: 1 });
+
+	function restoring(priceAlerts: unknown) {
+		const plugin = {
+			settings: { cardbaseApiKey: "key", priceAlerts },
+			runSettingsMigrations: vi.fn(async () => {}),
+			saveSettings: vi.fn(async () => {}),
+			refreshAppearance: vi.fn(),
+			refreshCollectionRibbonIcon: vi.fn(),
+			refreshOpenViews: vi.fn(),
+		};
+		return plugin as unknown as MTGCollectionPlugin & { settings: { priceAlerts?: unknown } };
+	}
+
+	it("takes the backup's alerts, like its cards", async () => {
+		const plugin = restoring([alert(20)]);
+		await restoreBackup.call(plugin, { collection: [], priceAlerts: [alert(30)] } as never);
+		// Dated anew, so that the other devices take it over their own.
+		expect(plugin.settings.priceAlerts).toEqual([{ ...alert(30), dateModified: expect.any(Number) }]);
+		expect((plugin.settings.priceAlerts as { dateModified: number }[])[0].dateModified).toBeGreaterThan(1);
+		const emptied = restoring([alert(20)]);
+		await restoreBackup.call(emptied, { collection: [], priceAlerts: [] } as never);
+		expect(emptied.settings.priceAlerts).toEqual([]);
+	});
+
+	it("keeps the current ones when the backup predates them, and invents none", async () => {
+		const plugin = restoring([alert(20)]);
+		await restoreBackup.call(plugin, { collection: [] } as never);
+		expect(plugin.settings.priceAlerts).toEqual([alert(20)]);
+		const none = restoring(undefined);
+		delete none.settings.priceAlerts;
+		await restoreBackup.call(none, {} as never);
+		expect("priceAlerts" in none.settings).toBe(false);
 	});
 });
 
@@ -190,5 +227,55 @@ describe("the layout of a backup file", () => {
 	it("a compact backup is smaller than the indented one for the same content", () => {
 		const { plugin } = fakeBackupPlugin();
 		expect(exportBackup.call(plugin, true).length).toBeLessThan(exportBackup.call(plugin).length);
+	});
+});
+
+describe("when an automatic backup is due on THIS device", () => {
+	const HOUR = 3_600_000;
+	const NOW = Date.parse("2026-12-08T12:00:00Z");
+	const file = (name: string, mtime: number) => ({ path: `MTG Backups/${name}`, name, mtime, size: 1 });
+	const auto = (day: string, mtime = Date.parse(`${day}T10:00:00Z`)) => file(`mtg-collection-backup-auto-${day}.json`, mtime);
+
+	async function due(settings: Record<string, unknown>, files: ReturnType<typeof file>[]): Promise<boolean> {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(NOW);
+		const runAutoBackup = vi.fn(async () => ({ path: "" }));
+		const plugin = {
+			settings: { autoBackupIntervalHours: 168, lastAutoBackup: 0, lastDeviceAutoBackup: 0, ...settings },
+			listBackupFiles: () => files,
+			lastBackupHere,
+			runAutoBackup,
+		} as unknown as MTGCollectionPlugin;
+		await maybeAutoBackup.call(plugin);
+		vi.useRealTimers();
+		return runAutoBackup.mock.calls.length === 1;
+	}
+
+	it("is due on a device whose vault holds none, however recent the date another device sent", async () => {
+		expect(await due({ lastAutoBackup: NOW - HOUR }, [])).toBe(true);
+	});
+
+	it("is not when a recent one is in the folder, written here or brought by a vault sync", async () => {
+		expect(await due({}, [auto("2026-12-05")])).toBe(false);
+	});
+
+	it("is when the newest one there is older than the interval", async () => {
+		expect(await due({}, [auto("2026-11-20"), auto("2026-11-27")])).toBe(true);
+	});
+
+	it("is not just after this device wrote one, even if the folder cannot be listed", async () => {
+		expect(await due({ lastDeviceAutoBackup: NOW - HOUR }, [])).toBe(false);
+	});
+
+	it("does not count a manual export dropped in the folder", async () => {
+		expect(await due({}, [file("mtg-collection-backup-2026-12-08.json", NOW - HOUR)])).toBe(true);
+	});
+
+	it("does not believe a modification time later than the day the file is named after", async () => {
+		expect(await due({}, [auto("2026-11-20", NOW - HOUR)])).toBe(true);
+	});
+
+	it("is never due when automatic backups are off", async () => {
+		expect(await due({ autoBackupIntervalHours: 0 }, [])).toBe(false);
 	});
 });

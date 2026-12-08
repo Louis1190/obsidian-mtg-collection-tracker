@@ -1,5 +1,5 @@
 import { Modal, App, Notice } from "obsidian";
-import { groupByWantlist } from "../core/price";
+import { findCoverCard, groupByWantlist } from "../core/price";
 import type MTGCollectionPlugin from "../plugin";
 import { applyModalOpenAnimation, addModalCloseButton, closeModalAnimated } from "../ui/modal-animation";
 import type { MTGCollectionView } from "../view";
@@ -23,6 +23,8 @@ import {
 	renderDisplaySettings,
 	renderSaveRow,
 } from "./entity-settings-controls";
+import { renderListAlertField, type ListAlertField } from "./list-alert-field";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /*  Wantlist actions modal ("...")                                            */
@@ -51,6 +53,7 @@ export class WantlistSettingsModal extends Modal {
 	private pickingMergeTarget = false;
 	private pickingCoverImage = false;
 	private pickingIcon = false;
+	private alertField: ListAlertField | null = null;
 	// State of the icon picker (current choice, tab, deduplicated sets), see IconPickerState.
 	private iconPicker = newIconPickerState();
 
@@ -75,11 +78,14 @@ export class WantlistSettingsModal extends Modal {
 	}
 
 	close() {
+		this.alertField?.save();
 		closeModalAnimated(this, () => super.close());
 	}
 
 	draw() {
 		const { contentEl } = this;
+		this.alertField?.save();
+		this.alertField = null;
 		contentEl.empty();
 		contentEl.addClass("mtg-list-actions-modal");
 
@@ -95,7 +101,7 @@ export class WantlistSettingsModal extends Modal {
 			).length;
 			renderConfirmScreen(contentEl, {
 				title: "Delete wantlist?",
-				message: `Are you sure you want to delete "${wantlist.name}"? This will remove ${cardCount} card(s) from your wantlists. This cannot be undone.`,
+				message: `Are you sure you want to delete "${wantlist.name}"? This will remove ${formatCount(cardCount)} card(s) from your wantlists. This cannot be undone.`,
 				confirmLabel: "Yes, delete",
 				onConfirm: () => {
 					this.plugin.deleteWantlist(wantlist.id);
@@ -119,7 +125,7 @@ export class WantlistSettingsModal extends Modal {
 			).length;
 			renderConfirmScreen(contentEl, {
 				title: "Clear wantlist?",
-				message: `Are you sure you want to remove all ${cardCount} card(s) from "${wantlist.name}"? The wantlist itself will be kept. This cannot be undone.`,
+				message: `Are you sure you want to remove all ${formatCount(cardCount)} card(s) from "${wantlist.name}"? The wantlist itself will be kept. This cannot be undone.`,
 				confirmLabel: "Yes, clear",
 				onConfirm: () => {
 					this.plugin.clearWantlist(wantlist.id);
@@ -160,13 +166,14 @@ export class WantlistSettingsModal extends Modal {
 
 		// "Cover image" screen (renderCoverPickerScreen, entity-settings-screens.ts).
 		if (this.pickingCoverImage) {
+			const rows = this.plugin.settings.wantlist.filter((c) => c.listId === wantlist.id);
 			renderCoverPickerScreen(contentEl, {
 				noun: "wantlist",
-				cards: this.plugin.settings.wantlist
-					.filter((c) => c.listId === wantlist.id)
+				cards: [...rows]
 					.sort((a, b) => a.name.localeCompare(b.name))
-					.map((c) => ({ key: c.id, name: c.name, artCropUrl: c.artCropUrl, imageUrl: c.imageUrl })),
-				currentKey: wantlist.coverCardId,
+					.map((c) => ({ key: c.id, name: c.name, artCropUrl: c.artCropUrl, imageUrl: c.imageUrl, artist: c.artist })),
+				// The copy the cover stands on, which may no longer be the one chosen.
+				currentKey: findCoverCard(rows, wantlist.coverCardId, wantlist.coverPicture)?.id ?? wantlist.coverCardId,
 				save: (key) => this.plugin.setWantlistCoverCard(wantlist.id, key),
 				onDone: () => {
 					this.pickingCoverImage = false;
@@ -224,6 +231,8 @@ export class WantlistSettingsModal extends Modal {
 				this.draw();
 			},
 		});
+
+		this.alertField = renderListAlertField(contentEl, this.plugin, wantlist.id, "below");
 
 		addSectionTitle(contentEl, "Actions");
 

@@ -31,6 +31,7 @@ import * as mobileBars from "./view/mobile-bars";
 import { placeGalleryActionButtons, watchGalleryActionsPlacement } from "./view/gallery-actions";
 import { watchGridViewRoom } from "./view/grid-view-fit";
 import * as detailTools from "./view/detail-tools";
+import { applyAppearance } from "./ui/color-scheme";
 import type { ToolsState } from "./core/header-autohide";
 import type { ValuePeriod } from "./core/value-history";
 import type { BreakdownKey, BreakdownMode } from "./core/breakdowns";
@@ -109,6 +110,8 @@ export class MTGCollectionView extends ItemView {
 	// would be annoying. Not persisted to disk: expanding is a session choice,
 	// not a preference.
 	homeMoversExpanded = false;
+	// "Show all" of Home's "Price alerts" block (renderHomePriceAlerts): a session choice like the line above.
+	homePriceAlertsExpanded = false;
 	// Period of Home's "Collection value" curve (renderHomeValueHistory): a session choice like the line above, redrawn
 	// in place by the block itself.
 	homeValuePeriod: ValuePeriod = "90d";
@@ -323,20 +326,11 @@ export class MTGCollectionView extends ItemView {
 	}
 
 
-	applyAccentColor() {
-		if (this.plugin.settings.accentColor) {
-			this.containerEl.style.setProperty("--mtg-accent", this.plugin.settings.accentColor);
-		} else {
-			this.containerEl.style.removeProperty("--mtg-accent");
-		}
-	}
-
-
 	async onOpen() {
 		const container = this.containerEl.children[1];
 		container.empty();
 		container.addClass("mtg-collection-view");
-		this.applyAccentColor();
+		applyAppearance(this.containerEl);
 
 		this.listGroupBy = this.plugin.settings.collectionGroupBy;
 		this.listSortBy = this.plugin.settings.collectionSortBy;
@@ -495,6 +489,7 @@ export class MTGCollectionView extends ItemView {
 		// Created in the window the view opens in; showCardNamePreview moves it to the window of the name
 		// being hovered when the view has been dragged into a popout window.
 		this.cardNamePreviewEl = activeDocument.body.createDiv({ cls: "mtg-card-name-preview" });
+		applyAppearance(this.cardNamePreviewEl);
 		this.cardNamePreviewImgEl = this.cardNamePreviewEl.createEl("img");
 
 		const header = main.createDiv({ cls: "mtg-collection-header mtg-deck-title-row" });
@@ -530,7 +525,7 @@ export class MTGCollectionView extends ItemView {
 					this.openListId = list.id;
 					this.render();
 				},
-				() => this.triggerImportCollection()
+				(newList) => this.triggerImportCollection(undefined, newList)
 			).open();
 		});
 		this.listGallerySelectBtn = header.createDiv({
@@ -605,7 +600,7 @@ export class MTGCollectionView extends ItemView {
 		this.filterEl = filterInner.createEl("input", {
 			cls: "mtg-filter-chip-input",
 			type: "text",
-			placeholder: "Filter by name or list…",
+			placeholder: "Search…",
 		});
 		this.filterEl.addEventListener("input", () => this.render());
 		this.collectionActionsEl = this.collectionToolbarEl.createDiv({ cls: "mtg-detail-search-actions" });
@@ -617,7 +612,7 @@ export class MTGCollectionView extends ItemView {
 		this.deckFilterEl = deckFilterInner.createEl("input", {
 			cls: "mtg-filter-chip-input",
 			type: "text",
-			placeholder: "Filter decks…",
+			placeholder: "Search…",
 		});
 		this.deckFilterEl.addEventListener("input", () => this.render());
 		this.decksActionsEl = this.decksToolbarEl.createDiv({ cls: "mtg-detail-search-actions" });
@@ -629,7 +624,7 @@ export class MTGCollectionView extends ItemView {
 		this.wantlistFilterEl = wantlistFilterInner.createEl("input", {
 			cls: "mtg-filter-chip-input",
 			type: "text",
-			placeholder: "Filter wantlists…",
+			placeholder: "Search…",
 		});
 		this.wantlistFilterEl.addEventListener("input", () => this.render());
 		this.wantlistsActionsEl = this.wantlistsToolbarEl.createDiv({ cls: "mtg-detail-search-actions" });
@@ -868,6 +863,7 @@ export class MTGCollectionView extends ItemView {
 
 	// -- Home (src/view/home-render.ts) --
 	renderHomeSection = homeRender.renderHomeSection;
+	renderHomePriceAlerts = homeRender.renderHomePriceAlerts;
 	renderHomeOverview = homeRender.renderHomeOverview;
 	renderHomeRecentCarousel = homeRender.renderHomeRecentCarousel;
 	renderHomeValueHistory = homeRender.renderHomeValueHistory;

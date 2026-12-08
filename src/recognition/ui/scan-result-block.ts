@@ -13,6 +13,7 @@ import { getLanguage } from "../../core/card-model";
 import { languageCodeOfPrint } from "../../core/foreign-print";
 import { formatScryfallPrice } from "../../core/price";
 import { createLanguageIcon } from "../../ui/option-icons";
+import { formatCount } from "../../core/number-format";
 
 export interface ScanBlockDeps {
 	plugin: MTGCollectionPlugin;
@@ -98,7 +99,7 @@ export function renderScanResultBlock(host: HTMLElement, outcome: { cards: Scryf
 
 	if (cards.length > 1) {
 		editionsBtn = body.createEl("button", { cls: "mtg-scan-block-editions", attr: { "aria-expanded": "false" } });
-		editionsBtn.createSpan({ text: `${cards.length} editions` });
+		editionsBtn.createSpan({ text: `${formatCount(cards.length)} editions` });
 		const chevron = editionsBtn.createSpan({ cls: "mtg-scan-block-editions-chevron" });
 		setIcon(chevron, "chevron-down");
 		strip = block.createDiv({ cls: "mtg-scan-block-strip mtg-hidden" });

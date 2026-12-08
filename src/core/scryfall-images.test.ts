@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { artworkUrl, hasDistinctArtCrop } from "./card-model";
 import { neighborImageUrls } from "./neighbor-prefetch";
-import { pickCoverImage, pickDeckCoverImage, resolveCoverImage, resolveDeckCoverImage } from "./price";
+import { pickCover, pickDeckCover, resolveCover, resolveDeckCover } from "./price";
 import { currentPictureUrl, pictureUrls, savedPictureUris } from "./scryfall-images";
 
 const HOST = "https://cards.scryfall.io";
@@ -84,18 +84,18 @@ describe("an artwork address saved before the change is never shown as it is", (
 
 	it("every cover of a list or deck takes the replacement", () => {
 		for (const cover of [
-			pickCoverImage([priced], "usd"),
-			pickCoverImage([priced, { ...priced, id: "j", priceUsd: "9" }], "usd"),
-			resolveCoverImage([priced], "usd", "i"),
-			pickDeckCoverImage([card]),
-			resolveDeckCoverImage([card], "s"),
+			pickCover([priced], "usd"),
+			pickCover([priced, { ...priced, id: "j", priceUsd: "9" }], "usd"),
+			resolveCover([priced], "usd", "i"),
+			pickDeckCover([card]),
+			resolveDeckCover([card], "s"),
 		])
-			expect(cover).toBe(webp("art"));
+			expect(cover.image).toBe(webp("art"));
 	});
 
 	it("a card with no artwork keeps its whole picture as cover", () => {
-		expect(pickCoverImage([{ ...priced, artCropUrl: "" }], "usd")).toBe(old("normal"));
-		expect(pickDeckCoverImage([{ ...card, artCropUrl: "" }])).toBe(old("normal"));
+		expect(pickCover([{ ...priced, artCropUrl: "" }], "usd").image).toBe(old("normal"));
+		expect(pickDeckCover([{ ...card, artCropUrl: "" }]).image).toBe(old("normal"));
 	});
 
 	it("the pictures fetched ahead are the ones the window will show", () => {

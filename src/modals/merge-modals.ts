@@ -2,6 +2,7 @@ import { Modal, App, Notice } from "obsidian";
 import type MTGCollectionPlugin from "../plugin";
 import { applyModalOpenAnimation, addModalCloseButton, closeModalAnimated } from "../ui/modal-animation";
 import type { MTGCollectionView } from "../view";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /*  Merge modals (lists / wantlists / decks)                                  */
@@ -89,7 +90,7 @@ class MergeEntitiesModal extends Modal {
 			cls: "mtg-status",
 			text: `This creates one new ${noun} with every card from "${this.names.join(
 				'", "'
-			)}", then deletes those ${this.names.length} original ${noun}s.`,
+			)}", then deletes those ${formatCount(this.names.length)} original ${noun}s.`,
 		});
 		const input = this.contentEl.createEl("input", { type: "text", placeholder: `New ${noun} name` });
 		// Default name proposed (concatenation of the original names) — editable
@@ -104,7 +105,7 @@ class MergeEntitiesModal extends Modal {
 			if (!name) return;
 			const mergedCount = this.names.length;
 			const merged = this.kind.merge(this.plugin, this.ids, name);
-			new Notice(`Merged ${mergedCount} ${noun}(s) into "${merged.name}".`);
+			new Notice(`Merged ${formatCount(mergedCount)} ${noun}(s) into "${merged.name}".`);
 			this.close();
 			this.kind.open(this.view, merged.id);
 		};

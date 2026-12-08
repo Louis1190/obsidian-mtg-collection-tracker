@@ -6,6 +6,12 @@ export const TABLET_FULL_SCREEN_BELOW = 1100;
 // On the window's own element (modalEl): what the stylesheet reads. Set by applyCardWindowLayout at every draw().
 export const CARD_WINDOW_FULL_SCREEN_CLASS = "mtg-card-full-screen";
 
+// A card with two faces or two halves ("Front // Back") may get a "Show back" / "Rotate to read" button under its picture, added only once its faces are
+// known. Its name says it at once: a window that is not very tall keeps the room from the start (styles.css), so the card doesn't shrink as the button arrives.
+export function markCardWithTwoNames(imageColumn: HTMLElement, cardName: string): void {
+	imageColumn.classList.toggle("mtg-card-detail-image-column-two-names", cardName.includes(" // "));
+}
+
 // The window the person is in: `activeDocument`'s own (a popout window has another width than the main one).
 function currentWindow(): Window {
 	return activeDocument.defaultView ?? window;

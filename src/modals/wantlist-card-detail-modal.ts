@@ -11,6 +11,7 @@ import {
 } from "../core/card-model";
 import { openPickerMenu } from "../ui/picker-menu";
 import { addFullCardButton, resolveFullCardUrl } from "../ui/full-card-view";
+import { addPriceAlertBell, type PriceAlertBell } from "../ui/price-alert-bell";
 import { getDeckCardFinish, isDeckCardOwned } from "../core/data-model";
 import {
 	BackgroundCrossfader,
@@ -26,7 +27,7 @@ import {
 	arrangePanelForArt,
 	renderArtCredit,
 } from "../ui/card-detail-fx";
-import { applyCardWindowLayout, watchCardWindowLayout } from "../ui/card-window-layout";
+import { applyCardWindowLayout, watchCardWindowLayout, markCardWithTwoNames } from "../ui/card-window-layout";
 import { applySvgColor, getRarityColor } from "../api/scryfall";
 import { formatCardPrice, toDeckPricedCard } from "../core/price";
 import { ChangePrintingModal } from "./change-printing-modal";
@@ -69,6 +70,8 @@ export class WantlistCardDetailModal extends Modal {
 	private navAnimating = false;
 	private bg = new BackgroundCrossfader();
 	private stopWatchingLayout: (() => void) | null = null;
+	// See CardDetailModal.alertBell.
+	private alertBell: PriceAlertBell | null = null;
 	// See CardDetailModal.copiesActiveTileMetaEl — same fix, same reason.
 	private copiesActiveTileMetaEl: HTMLElement | null = null;
 	// See CardDetailModal.legalFormatsShownFor — same fix, same reason.
@@ -120,6 +123,7 @@ export class WantlistCardDetailModal extends Modal {
 	}
 
 	close() {
+		this.alertBell?.close();
 		closeModalAnimated(this, () => super.close());
 	}
 
@@ -144,6 +148,8 @@ export class WantlistCardDetailModal extends Modal {
 
 	draw() {
 		const { contentEl } = this;
+		this.alertBell?.close();
+		this.alertBell = null;
 		// Full screen or floating, for the stylesheet (card-window-layout.ts).
 		applyCardWindowLayout(this.modalEl);
 		// We preserve the background layer (see BackgroundCrossfader): only a
@@ -175,13 +181,15 @@ export class WantlistCardDetailModal extends Modal {
 
 		const isAlpha = isAlphaSet(this.card.setCode);
 		const imageColumn = layout.createDiv({ cls: "mtg-card-detail-image-column" });
+		markCardWithTwoNames(imageColumn, this.card.name);
+		const imageIcons = this.drawImageIcons(imageColumn, artMode);
 		const viewport = imageColumn.createDiv({ cls: "mtg-card-detail-nav-viewport" });
 		const imageWrap = viewport.createDiv({
 			cls: isAlpha ? "mtg-card-detail-image-wrap mtg-card-detail-image-wrap-alpha" : "mtg-card-detail-image-wrap",
 		});
 		// The one value the pieces of draw() share (see DetailDrawRefs): the art credit, filled in below, read by the async flip callback.
 		const refs: Pick<DetailDrawRefs, "artCredit"> = { artCredit: null };
-		if (this.card.imageUrl) this.drawCardImage(imageColumn, imageWrap, contentEl, artMode, isAlpha, refs);
+		if (this.card.imageUrl) this.drawCardImage(imageColumn, imageWrap, imageIcons, contentEl, artMode, isAlpha, refs);
 
 		const panel = layout.createDiv({ cls: "mtg-card-detail-panel" });
 		if (artMode) moveNavHeaderBelowArt(contentEl, panel);
@@ -191,7 +199,6 @@ export class WantlistCardDetailModal extends Modal {
 		this.drawHeaderRow(panel);
 		const { copyBox } = this.drawAttributeRow(panel);
 		const wantlistBoxRow = this.drawWantlistBox(panel);
-
 		this.renderCopiesInListsBox(panel);
 		this.renderLegalFormatsBox(panel);
 		this.renderStorePricesBox(panel);
@@ -230,10 +237,25 @@ export class WantlistCardDetailModal extends Modal {
 		});
 	}
 
+	// The square buttons by the picture: the price alert bell and, on a phone, the whole card (added by drawCardImage). A wantlist card has no
+	// condition or language button. In art mode the stack sits just under the heart badge.
+	private drawImageIcons(imageColumn: HTMLElement, artMode: boolean): HTMLElement | null {
+		// A proxy is never valued, so it has no price to wait for.
+		const alertable = this.card.finish !== "proxy";
+		if (!alertable && !artMode) return null;
+		const imageIcons = imageColumn.createDiv({ cls: "mtg-card-detail-image-icons" });
+		imageIcons.toggleClass("mtg-card-detail-image-icons-below-badge", artMode);
+		if (alertable) {
+			this.alertBell = addPriceAlertBell(this.plugin, imageIcons, this.card, "below", () => this.view.render());
+		}
+		return imageIcons;
+	}
+
 	// The card's picture (or the artwork alone in art mode) with its tilt, foil layers, heart badge, full-card button and the flip / rotate buttons.
 	private drawCardImage(
 		imageColumn: HTMLElement,
 		imageWrap: HTMLElement,
+		imageIcons: HTMLElement | null,
 		contentEl: HTMLElement,
 		artMode: boolean,
 		isAlpha: boolean,
@@ -293,12 +315,8 @@ export class WantlistCardDetailModal extends Modal {
 		const wantBadge = tilt.createDiv({ cls: "mtg-wantlist-heart-badge mtg-wantlist-heart-badge-large" });
 		setIcon(wantBadge, "heart");
 
-		// Phone art mode shows the artwork alone: a square button shows the whole card. A wantlist card has no
-		// condition or language button, so the stack holds this one only, set just under the heart badge.
-		if (artMode) {
-			const imageIcons = imageColumn.createDiv({
-				cls: "mtg-card-detail-image-icons mtg-card-detail-image-icons-below-badge",
-			});
+		// Phone art mode shows the artwork alone: a square button shows the whole card.
+		if (artMode && imageIcons) {
 			addFullCardButton(imageIcons, contentEl, () =>
 				resolveFullCardUrl(
 					(id) => this.plugin.getCardFaceImages(id),
@@ -389,7 +407,7 @@ export class WantlistCardDetailModal extends Modal {
 
 	// Quantity stepper, finish and copy-to. Returns the copy box, which the phone's art mode moves (arrangePanelForArt).
 	private drawAttributeRow(panel: HTMLElement) {
-		const attrRow = panel.createDiv({ cls: "mtg-card-detail-box-row" });
+		const attrRow = panel.createDiv({ cls: "mtg-card-detail-box-row mtg-card-detail-attr-row" });
 
 		const qtyBox = attrRow.createDiv({ cls: "mtg-card-detail-box mtg-card-detail-qty-box" });
 		qtyBox.createDiv({ cls: "mtg-card-detail-qty-label", text: "Quantity" });

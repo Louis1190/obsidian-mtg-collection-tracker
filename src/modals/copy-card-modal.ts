@@ -3,10 +3,12 @@ import type MTGCollectionPlugin from "../plugin";
 import { CollectionCard, WantlistCard } from "../core/card-model";
 import { DeckCard, getDeckCardCategory, ListIcon } from "../core/data-model";
 import { NewListModal, NewDeckModal, NewWantlistModal } from "./new-entity-modals";
-import { groupByList, groupByWantlist, formatMoney, resolveDeckCoverImage } from "../core/price";
+import { groupByList, groupByWantlist, formatMoney, resolveDeckCover, type Cover } from "../core/price";
+import { addCoverCopyrightIfShown, COVER_ART_CLASS, renderPickerMeta } from "../ui/cover-credit";
 import { applyModalOpenAnimation, closeModalAnimated, addModalCloseButton } from "../ui/modal-animation";
 import { applySvgColor } from "../api/scryfall";
 import { setSvgMarkup } from "../ui/svg-markup";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /*  Copy card modal (duplicate a card into another list/deck/wantlist,       */
@@ -125,10 +127,10 @@ export class CopyCardModal extends Modal {
 			this.mode === "move"
 				? count === 1
 					? "Move card"
-					: `Move ${count} cards`
+					: `Move ${formatCount(count)} cards`
 				: count === 1
 					? "Copy card to"
-					: `Copy ${count} cards to`;
+					: `Copy ${formatCount(count)} cards to`;
 		contentEl.createEl("h2", { text: title });
 
 		const tabsEl = contentEl.createDiv({ cls: "mtg-copy-card-tabs" });
@@ -204,6 +206,7 @@ export class CopyCardModal extends Modal {
 		if (this.activeTab === "collection") this.renderCollectionTab();
 		else if (this.activeTab === "decks") this.renderDecksTab();
 		else this.renderWantlistsTab();
+		addCoverCopyrightIfShown(this.galleryEl, this.galleryEl);
 	}
 
 	private matchesSearch(name: string): boolean {
@@ -251,7 +254,7 @@ export class CopyCardModal extends Modal {
 	// cards" / value), explicitly requested after a first version that only
 	// reproduced name + number of cards on 2 lines.
 	private renderTile(
-		coverImage: string,
+		cover: Cover,
 		name: string,
 		meta: string,
 		onClick: () => void,
@@ -271,7 +274,10 @@ export class CopyCardModal extends Modal {
 		// .mtg-copy-card-gallery-tile-inbox in CSS.
 		if (!pictogram) {
 			const bg = tile.createDiv({ cls: "mtg-copy-card-gallery-tile-bg" });
-			if (coverImage) bg.style.backgroundImage = `url("${coverImage}")`;
+			if (cover.image) {
+				tile.addClass(COVER_ART_CLASS);
+				bg.style.backgroundImage = `url("${cover.image}")`;
+			}
 		}
 		const overlay = tile.createDiv({ cls: "mtg-copy-card-gallery-overlay" });
 		if (pictogram) {
@@ -306,10 +312,10 @@ export class CopyCardModal extends Modal {
 			});
 			const textWrap = iconRow.createDiv({ cls: "mtg-copy-card-gallery-icon-text" });
 			textWrap.createDiv({ cls: "mtg-copy-card-gallery-name", text: name });
-			textWrap.createDiv({ cls: "mtg-copy-card-gallery-meta", text: meta });
+			renderPickerMeta(textWrap, meta, cover);
 		} else {
 			overlay.createDiv({ cls: "mtg-copy-card-gallery-name", text: name });
-			overlay.createDiv({ cls: "mtg-copy-card-gallery-meta", text: meta });
+			renderPickerMeta(overlay, meta, cover);
 		}
 		tile.addEventListener("click", onClick);
 		this.revealTile(tile);
@@ -318,7 +324,7 @@ export class CopyCardModal extends Modal {
 	private finishAction(destinationName: string) {
 		const verb = this.mode === "move" ? "Moved" : "Copied";
 		const subject =
-			this.cards.length === 1 ? `"${this.cards[0].name}"` : `${this.cards.length} card(s)`;
+			this.cards.length === 1 ? `"${this.cards[0].name}"` : `${formatCount(this.cards.length)} card(s)`;
 		new Notice(`${verb} ${subject} to "${destinationName}".`);
 		this.close();
 		this.onDone();
@@ -349,12 +355,12 @@ export class CopyCardModal extends Modal {
 		const otherGroups = groups.filter((g) => g.id !== inboxListId);
 		const renderGroupTile = (g: (typeof groups)[number], isInbox: boolean) => {
 			this.renderTile(
-				g.coverImage,
+				g.cover,
 				g.name,
 				// "X unique · Y cards" for Inbox (same label as its tile in the main grid,
 				// renderListTile) — the other tiles keep their single "N cards" line, not
 				// concerned by this request.
-				isInbox ? `${g.cards.length} unique · ${g.totalQty} cards` : `${g.totalQty} cards`,
+				isInbox ? `${formatCount(g.cards.length)} unique · ${formatCount(g.totalQty)} cards` : `${formatCount(g.totalQty)} cards`,
 				() => this.copyToList(g.id, g.name),
 				isInbox ? "inbox" : undefined,
 				isInbox ? formatMoney(g.totalValue, this.plugin.settings.priceCurrency) : undefined,
@@ -431,12 +437,12 @@ export class CopyCardModal extends Modal {
 				// Same manual/automatic choice (Deck.coverCardId, DeckSettingsModal's
 				// "Cover image") as the "My Decks" grid (renderDeckGrid) — rather
 				// than the plain 1st card with an image found in deck.cards.
-				const cover = resolveDeckCoverImage(deck.cards, deck.coverCardId);
+				const cover = resolveDeckCover(deck.cards, deck.coverCardId);
 				const totalQty = deck.cards.reduce((s, c) => s + c.count, 0);
 				this.renderTile(
 					cover,
 					deck.name,
-					`${deck.cards.length} unique · ${totalQty} cards`,
+					`${formatCount(deck.cards.length)} unique · ${formatCount(totalQty)} cards`,
 					() => this.copyToDeck(deck.id, deck.name),
 					undefined,
 					undefined,
@@ -492,9 +498,9 @@ export class CopyCardModal extends Modal {
 		const otherGroups = groups.filter((g) => g.id !== inboxWantlistId);
 		const renderGroupTile = (g: (typeof groups)[number], isInbox: boolean) => {
 			this.renderTile(
-				g.coverImage,
+				g.cover,
 				g.name,
-				isInbox ? `${g.cards.length} unique · ${g.totalQty} cards` : `${g.totalQty} cards`,
+				isInbox ? `${formatCount(g.cards.length)} unique · ${formatCount(g.totalQty)} cards` : `${formatCount(g.totalQty)} cards`,
 				() => this.copyToWantlist(g.id, g.name),
 				isInbox ? "inbox" : undefined,
 				isInbox ? formatMoney(g.totalValue, this.plugin.settings.priceCurrency) : undefined,

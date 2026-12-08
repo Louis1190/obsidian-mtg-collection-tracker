@@ -121,11 +121,11 @@ export async function saveSettings(this: MTGCollectionPlugin) {
 
 // Immediately writes any pending save — used when the plugin is disabled
 // so as never to lose the last changes remaining within the grouping
-// delay.
+// delay, nor a merged state the sync's anti-loop safeguard was holding.
 
 export async function flushPendingSave(this: MTGCollectionPlugin) {
-	if (this.pendingSaveTimer === null) return;
-	window.clearTimeout(this.pendingSaveTimer);
+	if (this.pendingSaveTimer === null && !this.mergeWriteHeld) return;
+	if (this.pendingSaveTimer !== null) window.clearTimeout(this.pendingSaveTimer);
 	this.pendingSaveTimer = null;
 	await this.persistSettings();
 }

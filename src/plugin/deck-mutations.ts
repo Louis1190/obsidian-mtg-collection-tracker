@@ -1,6 +1,8 @@
 import {
 	Finish,
 	GradingCompany,
+	copyMarkKey,
+	copyMarkOf,
 } from "../core/card-model";
 import {
 	ScryfallCard,
@@ -23,6 +25,7 @@ import {
 	ListIcon,
 } from "../core/data-model";
 import type MTGCollectionPlugin from "../plugin";
+import { cardColors, cardManaCost } from "../core/card-faces";
 
 /* -------------------------------------------------------------------------- */
 /*  My Decks: card + deck mutations. Split out of plugin.ts on 2026-09-10.  */
@@ -40,6 +43,12 @@ import type MTGCollectionPlugin from "../plugin";
 // count/category/dateAdded/owned/finish/language/condition/grading/customPrice
 // stay unchanged (a printing change doesn't change the physical copy
 // itself), only the fields derived from the Scryfall printing itself move.
+
+// A deck's cover names a printing (Deck.coverCardId): it follows to the new one once no row of the deck holds the old
+// one. While another row does (another board, the Commander), the chosen picture is still in the deck and stays.
+function followDeckCover(deck: Deck, from: string, to: string) {
+	if (deck.coverCardId === from && !deck.cards.some((c) => c.scryfallId === from)) deck.coverCardId = to;
+}
 
 export function changeDeckCardPrinting(this: MTGCollectionPlugin,
 	deckId: string,
@@ -70,6 +79,7 @@ export function changeDeckCardPrinting(this: MTGCollectionPlugin,
 		existing.count += card.count;
 		existing.dateModified = Date.now();
 		deck.cards = deck.cards.filter((c) => c !== card);
+		followDeckCover(deck, scryfallId, scry.id);
 		void this.saveSettings();
 		return;
 	}
@@ -79,11 +89,11 @@ export function changeDeckCardPrinting(this: MTGCollectionPlugin,
 	card.setName = scry.set_name;
 	card.collectorNumber = scry.collector_number;
 	card.rarity = scry.rarity;
-	card.manaCost = scry.mana_cost ?? "";
+	card.manaCost = cardManaCost(scry) ?? "";
 	card.manaValue = scry.cmc ?? 0;
 	card.typeLine = scry.type_line;
 	card.artist = scry.artist ?? "";
-	card.colors = scry.colors ?? [];
+	card.colors = cardColors(scry);
 	card.keywords = scry.keywords ?? [];
 	card.imageUrl = getImageUrl(scry);
 	card.artCropUrl = getArtCropUrl(scry);
@@ -98,6 +108,7 @@ export function changeDeckCardPrinting(this: MTGCollectionPlugin,
 	card.priceUsdEtched = scry.prices?.usd_etched ?? "";
 	card.priceEurEtched = scry.prices?.eur_etched ?? "";
 	card.dateModified = Date.now();
+	followDeckCover(deck, scryfallId, scry.id);
 	void this.saveSettings();
 }
 
@@ -136,7 +147,7 @@ export function clearDeck(this: MTGCollectionPlugin, deckId: string) {
 }
 
 // Sets (or clears, scryfallId undefined) a deck's cover image — see
-// Deck.coverCardId/resolveDeckCoverImage (core/price.ts). Identified by
+// Deck.coverCardId/resolveDeckCover (core/price.ts). Identified by
 // scryfallId rather than by id like setListCoverCard: DeckCard has no id
 // field of its own (see "Data model notes" in CLAUDE.md).
 
@@ -301,12 +312,12 @@ export function addCardToDeck(this: MTGCollectionPlugin, deckId: string, card: S
 		collectorNumber: card.collector_number,
 		imageUrl: getImageUrl(card),
 		artCropUrl: getArtCropUrl(card),
-		manaCost: card.mana_cost ?? "",
+		manaCost: cardManaCost(card) ?? "",
 		manaValue: card.cmc ?? 0,
 		typeLine: card.type_line,
 		rarity: card.rarity,
 		artist: card.artist ?? "",
-		colors: card.colors ?? [],
+		colors: cardColors(card),
 		keywords: card.keywords ?? [],
 		count: 1,
 		dateAdded: now,
@@ -375,6 +386,9 @@ export function addCollectionCardToDeck(this: MTGCollectionPlugin, card: DeckSou
 			finish: card.finish,
 			condition: card.condition,
 			language: card.language,
+			// Its grade and custom price too. A deck holds one row per card: a copy that joins a row already there takes
+			// that row's own, as for finish and condition.
+			...copyMarkOf(card),
 			// See DeckSourceCard.priceUsd/etc. — same reasoning, price already known
 			// from the source card rather than a "not yet known" while waiting for
 			// backfillDeckCardPrices().
@@ -644,7 +658,8 @@ export async function copyDeckCardToList(this: MTGCollectionPlugin,
 			c.listId === targetListId &&
 			c.finish === finish &&
 			c.language === language &&
-			c.condition === condition
+			c.condition === condition &&
+			copyMarkKey(c) === copyMarkKey(card)
 	);
 	if (existing) {
 		existing.count += card.count;
@@ -664,11 +679,11 @@ export async function copyDeckCardToList(this: MTGCollectionPlugin,
 		setName: scry.set_name,
 		collectorNumber: scry.collector_number,
 		rarity: scry.rarity,
-		manaCost: scry.mana_cost ?? "",
+		manaCost: cardManaCost(scry) ?? "",
 		manaValue: scry.cmc ?? 0,
 		typeLine: scry.type_line,
 		artist: scry.artist ?? "",
-		colors: scry.colors ?? [],
+		colors: cardColors(scry),
 		keywords: scry.keywords ?? [],
 		releasedAt: scry.released_at ?? "",
 		imageUrl: getImageUrl(scry),
@@ -683,6 +698,7 @@ export async function copyDeckCardToList(this: MTGCollectionPlugin,
 		finish,
 		language,
 		condition,
+		...copyMarkOf(card),
 		listId: targetListId,
 		dateAdded: now,
 		dateModified: now,
@@ -756,11 +772,11 @@ export async function copyDeckCardToWantlist(this: MTGCollectionPlugin,
 		setName: scry.set_name,
 		collectorNumber: scry.collector_number,
 		rarity: scry.rarity,
-		manaCost: scry.mana_cost ?? "",
+		manaCost: cardManaCost(scry) ?? "",
 		manaValue: scry.cmc ?? 0,
 		typeLine: scry.type_line,
 		artist: scry.artist ?? "",
-		colors: scry.colors ?? [],
+		colors: cardColors(scry),
 		keywords: scry.keywords ?? [],
 		releasedAt: scry.released_at ?? "",
 		imageUrl: getImageUrl(scry),

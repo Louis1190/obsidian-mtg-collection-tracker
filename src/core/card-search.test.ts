@@ -38,7 +38,12 @@ import {
 	describeSearchFilters,
 	legalityStatusClass,
 	deckLegalityBadge,
+	IDENTITY_SUGGESTIONS,
+	isIdentityToken,
+	CATEGORY_LABELS,
+	parseTypeToken,
 } from "./card-search";
+import { CARD_SUBTYPES } from "./card-subtypes";
 
 function makeSearchableCard(overrides: Partial<SearchableCard> = {}): SearchableCard {
 	return {
@@ -785,9 +790,46 @@ describe("cardMatchesTokens", () => {
 		expect(cardMatchesTokens(card, ["-rare"], "")).toBe(false);
 	});
 
-	it("combines same-category chips with OR", () => {
-		const card = makeSearchableCard({ colors: ["U"] });
-		expect(cardMatchesTokens(card, ["white", "blue"], "")).toBe(true);
+	describe("two chips of the same category", () => {
+		it("AND for what a card can have several of: colors", () => {
+			const blue = makeSearchableCard({ colors: ["U"] });
+			const blueGreen = makeSearchableCard({ colors: ["U", "G"] });
+			expect(cardMatchesTokens(blue, ["white", "blue"], "")).toBe(false);
+			expect(cardMatchesTokens(blue, ["blue", "green"], "")).toBe(false);
+			expect(cardMatchesTokens(blueGreen, ["blue", "green"], "")).toBe(true);
+			expect(cardMatchesTokens(blueGreen, ["blue", "green", "red"], "")).toBe(false);
+		});
+
+		it("AND for card types: a legendary creature is both", () => {
+			const legendaryCreature = makeSearchableCard({ typeLine: "Legendary Creature — Phyrexian Angel" });
+			const plainCreature = makeSearchableCard({ typeLine: "Creature — Bear" });
+			const legendaryLand = makeSearchableCard({ typeLine: "Legendary Land" });
+			const tokens = ["legendary", "creature"];
+			expect(cardMatchesTokens(legendaryCreature, tokens, "")).toBe(true);
+			expect(cardMatchesTokens(plainCreature, tokens, "")).toBe(false);
+			expect(cardMatchesTokens(legendaryLand, tokens, "")).toBe(false);
+		});
+
+		it("AND for abilities", () => {
+			const flyer = makeSearchableCard({ keywords: ["Flying"] });
+			const flyingTrampler = makeSearchableCard({ keywords: ["Flying", "Trample"] });
+			expect(cardMatchesTokens(flyer, ["flying", "trample"], "")).toBe(false);
+			expect(cardMatchesTokens(flyingTrampler, ["flying", "trample"], "")).toBe(true);
+		});
+
+		it("OR for what a copy has one of: rarity, language, set", () => {
+			const common = makeSearchableCard({ rarity: "common", language: "fr", setName: "Dominaria" });
+			expect(cardMatchesTokens(common, ["common", "uncommon"], "")).toBe(true);
+			expect(cardMatchesTokens(common, ["rare", "uncommon"], "")).toBe(false);
+			expect(cardMatchesTokens(common, ["french", "german"], "")).toBe(true);
+			expect(cardMatchesTokens(common, ["english", "german"], "")).toBe(false);
+		});
+
+		it("still lets a negative chip exclude each value on its own", () => {
+			const blue = makeSearchableCard({ colors: ["U"] });
+			expect(cardMatchesTokens(blue, ["-white", "-green"], "")).toBe(true);
+			expect(cardMatchesTokens(blue, ["-white", "-blue"], "")).toBe(false);
+		});
 	});
 
 	describe("price chips", () => {
@@ -842,15 +884,16 @@ describe("cardMatchesTokens", () => {
 		expect(cardMatchesTokens(card, ["-recent"], "", recentIds)).toBe(false);
 	});
 
-	it("handles the legality category via the legalities map, positively, negatively, and OR'd across formats", () => {
+	it("handles the legality category via the legalities map, positively, negatively, and AND'd across formats", () => {
 		const card = makeSearchableCard({ scryfallId: "abc123" });
 		const legalMap: Map<string, Record<string, string>> = new Map([
 			["abc123", { modern: "legal", standard: "not_legal" }],
 		]);
 		expect(cardMatchesTokens(card, ["legal:modern"], "", undefined, legalMap)).toBe(true);
 		expect(cardMatchesTokens(card, ["legal:standard"], "", undefined, legalMap)).toBe(false);
-		// OR between several formats, same convention as color/rarity/etc.
-		expect(cardMatchesTokens(card, ["legal:standard", "legal:modern"], "", undefined, legalMap)).toBe(true);
+		// AND between several formats: a card can be legal in many, like the colors and types it has.
+		expect(cardMatchesTokens(card, ["legal:standard", "legal:modern"], "", undefined, legalMap)).toBe(false);
+		expect(cardMatchesTokens(card, ["legal:modern", "legal:modern"], "", undefined, legalMap)).toBe(true);
 		expect(cardMatchesTokens(card, ["-legal:modern"], "", undefined, legalMap)).toBe(false);
 		expect(cardMatchesTokens(card, ["-legal:standard"], "", undefined, legalMap)).toBe(true);
 	});
@@ -865,11 +908,10 @@ describe("cardMatchesTokens", () => {
 		expect(cardMatchesTokens(card, ["restricted:vintage"], "", undefined, map)).toBe(true);
 		expect(cardMatchesTokens(card, ["-banned:legacy"], "", undefined, map)).toBe(false);
 		expect(cardMatchesTokens(card, ["-restricted:vintage"], "", undefined, map)).toBe(false);
-		// Same "legality" bucket as legal: (OR across all, whatever the status
+		// Same "legality" bucket as legal: (AND across all, whatever the status
 		// searched by each token) — see CATEGORY_CLAUSE_BUILDERS.
-		expect(cardMatchesTokens(card, ["legal:standard", "banned:legacy"], "", undefined, map)).toBe(
-			true
-		);
+		expect(cardMatchesTokens(card, ["legal:modern", "banned:legacy"], "", undefined, map)).toBe(true);
+		expect(cardMatchesTokens(card, ["legal:standard", "banned:legacy"], "", undefined, map)).toBe(false);
 	});
 
 	it("treats a card with no cached legalities yet as not (yet) matching, positive or negative", () => {
@@ -1133,11 +1175,23 @@ describe("describeSearchFilters", () => {
 		);
 	});
 
-	it("joins multiple values in the same category with 'or'", () => {
-		expect(describeSearchFilters(["green", "blue"])).toBe("Show every green or blue card.");
+	it("joins the values of a category a card can have several of with 'and'", () => {
+		expect(describeSearchFilters(["green", "blue"])).toBe("Show every green and blue card.");
 		expect(describeSearchFilters(["green", "blue", "red"])).toBe(
-			"Show every green, blue, or red card."
+			"Show every green, blue, and red card."
 		);
+		expect(describeSearchFilters(["legendary", "creature"])).toBe(
+			"Show every card of type Legendary and Creature."
+		);
+		expect(describeSearchFilters(["flying"])).toBe('Show every card with the "Flying" ability.');
+		expect(describeSearchFilters(["flying", "trample"])).toBe(
+			'Show every card with the "Flying" and "Trample" abilities.'
+		);
+	});
+
+	it("joins the values of a one-value category with 'or'", () => {
+		expect(describeSearchFilters(["common", "uncommon"])).toBe("Show every card with common or uncommon rarity.");
+		expect(describeSearchFilters(["french", "german"])).toBe("Show every card in French or German.");
 	});
 
 	it("combines different categories with separate clauses", () => {
@@ -1184,14 +1238,14 @@ describe("describeSearchFilters", () => {
 	});
 
 	it("groups mixed legality statuses separately, so a mix isn't mislabelled 'legal in'", () => {
-		// Two "legal:" tokens always group with "or" within the same status; a
+		// Two "legal:" tokens always group with "and" within the same status; a
 		// "banned:" token next to them forms its own group rather than being
 		// wrongly described as "legal in".
 		expect(describeSearchFilters(["legal:modern", "legal:legacy"])).toBe(
-			"Show every card legal in Modern or Legacy."
+			"Show every card legal in Modern and Legacy."
 		);
 		expect(describeSearchFilters(["legal:modern", "banned:legacy"])).toBe(
-			"Show every card legal in Modern or banned in Legacy."
+			"Show every card legal in Modern and banned in Legacy."
 		);
 	});
 
@@ -1276,5 +1330,262 @@ describe("requestedSetCodes: the sets the add search bar asks for", () => {
 	it("leaves out an excluded set, an empty chip and every other chip", () => {
 		expect(requestedSetCodes(["-set:2x2", "set:", "offset:abc", "#139", "t:land", "forest"])).toEqual([]);
 		expect(requestedSetCodes([])).toEqual([]);
+	});
+});
+
+describe("the color identity chip (id:)", () => {
+	it("is a chip only for a value that names a set of colors", () => {
+		expect(categorizeToken("id:ug")).toBe("identity");
+		expect(categorizeToken("id:GU")).toBe("identity");
+		expect(categorizeToken("id:c")).toBe("identity");
+		// not ours: left as the free text Scryfall's own search understands
+		expect(categorizeToken("id:simic")).toBe("text");
+		expect(categorizeToken("id:")).toBe("text");
+		expect(categorizeToken("id:uu")).toBe("text");
+		expect(categorizeToken("id:xyz")).toBe("text");
+	});
+
+	it("is spotted with or without a leading minus", () => {
+		expect(isIdentityToken("id:ug")).toBe(true);
+		expect(isIdentityToken("-id:ug")).toBe(true);
+		expect(isIdentityToken("blue")).toBe(false);
+		expect(isIdentityToken("id:simic")).toBe(false);
+	});
+
+	it("becomes Scryfall's 'fits inside', with the colors in WUBRG order", () => {
+		expect(chipTokenToScryfallClause("id:ug")).toBe("id<=ug");
+		expect(chipTokenToScryfallClause("id:gu")).toBe("id<=ug");
+		expect(chipTokenToScryfallClause("id:WUBRG")).toBe("id<=wubrg");
+		expect(chipTokenToScryfallClause("id:c")).toBe("id<=c");
+		expect(chipTokenToScryfallClause("-id:ug")).toBe("-id<=ug");
+	});
+
+	it("goes into the query of the example that started it, next to the other chips", () => {
+		expect(buildScryfallQueryFromChips(["common", "creature", "t:dragon", "id:ug"], "")).toBe(
+			"r:common t:creature t:dragon id<=ug"
+		);
+	});
+
+	it("leaves a hand-typed Scryfall color identity word as typed", () => {
+		expect(buildScryfallQueryFromChips(["id:simic"], "")).toBe("id:simic");
+	});
+
+	it("is read as free text by a list's filter, as it was before the chip existed", () => {
+		const card = makeSearchableCard({ name: "Simic Signet", colors: [] });
+		expect(cardMatchesTokens(card, ["id:ug"], "")).toBe(false);
+		expect(cardMatchesTokens(card, ["-id:ug"], "")).toBe(true);
+		const named = makeSearchableCard({ name: "id:ug" });
+		expect(cardMatchesTokens(named, ["id:ug"], "")).toBe(true);
+	});
+
+	it("has a sentence in the description of the bar", () => {
+		expect(describeSearchFilters(["id:ug"])).toBe(
+			"Show every card with a color identity that fits within Simic (blue, green)."
+		);
+		expect(describeSearchFilters(["common", "id:c"])).toBe(
+			"Show every card with common rarity, with a color identity that fits within colorless."
+		);
+		expect(describeSearchFilters(["id:wubg"])).toBe(
+			"Show every card with a color identity that fits within four colors, no red."
+		);
+		expect(describeSearchFilters(["-id:ug"])).toBe(
+			"Show every card not with a color identity that fits within Simic (blue, green)."
+		);
+	});
+
+	it("is not offered by the lists' suggestions", () => {
+		expect(SUGGESTABLE_KEYWORDS.filter((k) => k.category === "identity")).toEqual([]);
+		// and is not recognized as a chip of its own by the bars the lists share
+		expect(recognizeKeywordToken("id:ug")).toBeNull();
+	});
+
+	describe("IDENTITY_SUGGESTIONS", () => {
+		it("offers the 31 combinations of colors and colorless, once each", () => {
+			expect(IDENTITY_SUGGESTIONS).toHaveLength(32);
+			expect(new Set(IDENTITY_SUGGESTIONS.map((k) => k.value)).size).toBe(32);
+		});
+
+		it("is a chip that categorizeToken and the clause builder both understand", () => {
+			const wrong = IDENTITY_SUGGESTIONS.filter(
+				(k) =>
+					categorizeToken(k.value) !== "identity" ||
+					k.category !== "identity" ||
+					!/^id<=[wubrg]{1,5}$|^id<=c$/.test(chipTokenToScryfallClause(k.value) ?? "")
+			);
+			expect(wrong).toEqual([]);
+		});
+
+		it("keeps its colors in WUBRG order and gives a name to every combination", () => {
+			IDENTITY_SUGGESTIONS.forEach((k) => {
+				const letters = k.value.slice(3);
+				expect([...letters].sort((a, b) => "wubrgc".indexOf(a) - "wubrgc".indexOf(b)).join("")).toBe(letters);
+				expect(k.display.startsWith("Fits ")).toBe(true);
+				expect(k.display.endsWith(`(${letters.toUpperCase()})`)).toBe(true);
+			});
+		});
+
+		it("is found by 'id:' and by the name of a guild, shard or wedge after it, never by the bare name", () => {
+			const find = (q: string) => IDENTITY_SUGGESTIONS.filter((k) => k.matchTexts.some((m) => m.startsWith(q)));
+			expect(find("id:")).toHaveLength(32);
+			expect(find("id:simic").map((k) => k.value)).toEqual(["id:ug"]);
+			expect(find("id:ban").map((k) => k.value)).toEqual(["id:wug"]);
+			expect(find("id:blue").map((k) => k.value)).toEqual(["id:u"]);
+			// a card name search must stay a card name search: "Simic Signet", "Rakdos Charm"…
+			expect(find("simic")).toEqual([]);
+			expect(find("rakdos")).toEqual([]);
+		});
+
+		it("labels the suggestion row 'Color identity'", () => {
+			expect(CATEGORY_LABELS.identity).toBe("Color identity");
+		});
+	});
+});
+
+
+describe("what the Add cards query says about two chips of the same category", () => {
+	it("ORs two rarities in one clause, where Scryfall's own AND could never match", () => {
+		expect(buildScryfallQueryFromChips(["common", "uncommon"], "")).toBe("(r:common or r:uncommon)");
+		expect(buildScryfallQueryFromChips(["common", "uncommon", "mythic"], "")).toBe(
+			"(r:common or r:uncommon or r:mythic)"
+		);
+	});
+
+	it("ORs two languages the same way", () => {
+		expect(buildScryfallQueryFromChips(["french", "german"], "")).toBe("(lang:fr or lang:de)");
+	});
+
+	it("writes the clause where the first chip of its category stands", () => {
+		expect(buildScryfallQueryFromChips(["common", "creature", "uncommon", "french"], "")).toBe(
+			"(r:common or r:uncommon) t:creature lang:fr"
+		);
+	});
+
+	it("leaves a single rarity or language as it was, and a repeated one alone", () => {
+		expect(buildScryfallQueryFromChips(["rare"], "")).toBe("r:rare");
+		expect(buildScryfallQueryFromChips(["rare", "rare"], "")).toBe("r:rare");
+		expect(buildScryfallQueryFromChips(["french"], "")).toBe("lang:fr");
+	});
+
+	it("keeps a negative rarity or language as its own clause", () => {
+		expect(buildScryfallQueryFromChips(["-common", "-uncommon"], "")).toBe("-r:common -r:uncommon");
+		expect(buildScryfallQueryFromChips(["rare", "-common"], "")).toBe("r:rare -r:common");
+	});
+
+	it("still ANDs what a card can have several of, as Scryfall reads two words", () => {
+		expect(buildScryfallQueryFromChips(["blue", "green"], "")).toBe("c:u c:g");
+		expect(buildScryfallQueryFromChips(["legendary", "creature"], "")).toBe("t:legendary t:creature");
+		expect(buildScryfallQueryFromChips(["flying", "trample"], "")).toBe('keyword:"Flying" keyword:"Trample"');
+		expect(buildScryfallQueryFromChips(["legal:modern", "legal:legacy"], "")).toBe("legal:modern legal:legacy");
+	});
+
+	it("keeps the sets merged with OR, as before", () => {
+		expect(buildScryfallQueryFromChips(["set:dsk", "set:blb"], "")).toBe("(s:dsk or s:blb)");
+	});
+});
+
+
+describe("the type chip (t:dragon)", () => {
+	it("reads one word after t: or type:, in lower case", () => {
+		expect(parseTypeToken("t:dragon")).toBe("dragon");
+		expect(parseTypeToken("T:Dragon")).toBe("dragon");
+		expect(parseTypeToken("type:Equipment")).toBe("equipment");
+		expect(parseTypeToken("t:assembly-worker")).toBe("assembly-worker");
+		expect(parseTypeToken("t:urza's")).toBe("urza's");
+	});
+
+	it("refuses what is not a word of the type line", () => {
+		expect(parseTypeToken("t:")).toBeNull();
+		expect(parseTypeToken("t:two words")).toBeNull();
+		expect(parseTypeToken("t:3")).toBeNull();
+		expect(parseTypeToken("t:dra*")).toBeNull();
+		expect(parseTypeToken("dragon")).toBeNull();
+		expect(parseTypeToken("tt:dragon")).toBeNull();
+	});
+
+	it("is a type chip, with or without a minus, and an unfinished one stays free text", () => {
+		expect(categorizeToken("t:dragon")).toBe("type");
+		expect(categorizeToken("type:dragon")).toBe("type");
+		expect(categorizeToken("-t:dragon".slice(1))).toBe("type");
+		expect(categorizeToken("t:")).toBe("text");
+	});
+
+	it("goes to Scryfall as its own t: clause", () => {
+		expect(chipTokenToScryfallClause("t:dragon")).toBe("t:dragon");
+		expect(chipTokenToScryfallClause("T:Dragon")).toBe("t:dragon");
+		expect(chipTokenToScryfallClause("type:dragon")).toBe("t:dragon");
+		expect(chipTokenToScryfallClause("-t:dragon")).toBe("-t:dragon");
+		expect(buildScryfallQueryFromChips(["common", "creature", "t:dragon", "id:ug"], "")).toBe(
+			"r:common t:creature t:dragon id<=ug"
+		);
+	});
+
+	it("is answered by a list too, from the type line it stores", () => {
+		const dragon = makeSearchableCard({ name: "Atla Palani", typeLine: "Legendary Creature — Dragon" });
+		const wurm = makeSearchableCard({ name: "Wurm", typeLine: "Creature — Wurm" });
+		const dragonSpell = makeSearchableCard({ name: "Dragon Fire", typeLine: "Instant" });
+		expect(cardMatchesTokens(dragon, ["t:dragon"], "")).toBe(true);
+		expect(cardMatchesTokens(wurm, ["t:dragon"], "")).toBe(false);
+		// a word of the NAME is not a word of the type line
+		expect(cardMatchesTokens(dragonSpell, ["t:dragon"], "")).toBe(false);
+		expect(cardMatchesTokens(dragon, ["creature", "t:dragon"], "")).toBe(true);
+		expect(cardMatchesTokens(wurm, ["creature", "t:dragon"], "")).toBe(false);
+		expect(cardMatchesTokens(dragon, ["-t:dragon"], "")).toBe(false);
+		expect(cardMatchesTokens(wurm, ["-t:dragon"], "")).toBe(true);
+	});
+
+	it("is recognized as a chip, with the subtype as written on cards", () => {
+		expect(recognizeKeywordToken("t:dragon")).toEqual({ kind: "type", label: "Type: Dragon" });
+		expect(recognizeKeywordToken("t:equipment")).toEqual({ kind: "type", label: "Type: Equipment" });
+		expect(recognizeKeywordToken("t:assembly-worker")).toEqual({ kind: "type", label: "Type: Assembly-Worker" });
+		// not in the list: the typed word, capitalized
+		expect(recognizeKeywordToken("t:foobar")).toEqual({ kind: "type", label: "Type: Foobar" });
+		expect(recognizeKeywordToken("t:legendary")).toEqual({ kind: "type", label: "Type: Legendary" });
+	});
+
+	it("says 'of type Dragon' in the sentence under the bar, not 'containing t:dragon'", () => {
+		expect(describeSearchFilters(["creature", "t:dragon"])).toBe("Show every card of type Creature and Dragon.");
+		expect(describeSearchFilters(["t:dragon"])).toBe("Show every card of type Dragon.");
+		expect(describeSearchFilters(["-t:dragon"])).toBe("Show every card not of type Dragon.");
+		expect(describeSearchFilters(["common", "creature", "t:dragon", "id:ug"])).toBe(
+			"Show every card with common rarity, of type Creature and Dragon, with a color identity that fits within Simic (blue, green)."
+		);
+	});
+
+	describe("suggestions", () => {
+		const find = (q: string) => SUGGESTABLE_KEYWORDS.filter((k) => k.matchTexts.some((m) => m.startsWith(q)));
+
+		it("offers 'Type Dragon' after t:", () => {
+			const dragon = find("t:dragon");
+			expect(dragon).toHaveLength(1);
+			expect(dragon[0]).toMatchObject({ value: "t:dragon", display: "Dragon", category: "type" });
+			expect(CATEGORY_LABELS[dragon[0].category]).toBe("Type");
+			expect(find("t:dr").map((k) => k.display)).toEqual(expect.arrayContaining(["Dragon", "Drake", "Druid"]));
+		});
+
+		it("never offers a subtype by its bare name: a card search for 'goblin' must stay a card search", () => {
+			// the first suggestion is what Enter takes
+			expect(find("dragon").map((k) => k.value)).not.toContain("t:dragon");
+			expect(find("goblin").map((k) => k.value)).not.toContain("t:goblin");
+			expect(find("elf").map((k) => k.value)).not.toContain("t:elf");
+		});
+
+		it("is a chip categorizeToken sends back to the type category, for every listed subtype", () => {
+			const wrong = CARD_SUBTYPES.filter((name) => categorizeToken(`t:${name.toLowerCase()}`) !== "type");
+			expect(wrong).toEqual([]);
+		});
+	});
+});
+
+describe("CARD_SUBTYPES", () => {
+	it("holds each name once, as one word, and the common ones", () => {
+		const lower = CARD_SUBTYPES.map((n) => n.toLowerCase());
+		expect(new Set(lower).size).toBe(CARD_SUBTYPES.length);
+		expect(CARD_SUBTYPES.filter((n) => /\s/.test(n))).toEqual([]);
+		expect(CARD_SUBTYPES).toEqual(expect.arrayContaining(["Dragon", "Elf", "Goblin", "Equipment", "Aura", "Saga", "Vehicle", "Forest"]));
+	});
+
+	it("is sorted, so the suggestions come in alphabetical order", () => {
+		const sorted = [...CARD_SUBTYPES].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+		expect(CARD_SUBTYPES.map((n) => n.toLowerCase())).toEqual(sorted.map((n) => n.toLowerCase()));
 	});
 });

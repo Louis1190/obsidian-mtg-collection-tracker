@@ -1,12 +1,19 @@
 import { Finish, LANGUAGES, getCondition } from "./card-model";
 import { foldAccents } from "./printed-name";
 import { MAIN_TYPES, isLand } from "./card-sorting";
+import { CARD_SUBTYPES } from "./card-subtypes";
+import { IDENTITY_CODES, identityLabel, identityMatchTexts, identitySentenceLabel, parseIdentityValue } from "./color-identity";
 
-// Enriched keyword search, with facets: keywords of the SAME category
-// combine with OR ("green" + "blue" = green OR blue), whereas different
-// categories combine with AND ("rare" + "blue" = rare AND blue). This is the
-// usual behavior of faceted filters (Scryfall, most deckbuilders). Free text
-// (name/set/artist/type) stays AND: each word must be found somewhere.
+// Enriched keyword search, with facets. Different categories combine with AND
+// ("rare" + "blue" = rare AND blue). Within ONE category the rule follows what a
+// card can have, and it is the one Scryfall's own search applies to two words:
+// what a card has SEVERAL of (colors, types, abilities, legal formats) is AND
+// ("legendary" + "creature" = a legendary creature, "blue" + "green" = a
+// blue-green card); what it has ONE of (rarity, language, set, finish, condition…)
+// is OR, the only reading that can match ("common" + "uncommon" = either).
+// Free text (name/set/artist/type) stays AND: each word must be found somewhere.
+// The "Add cards" query (buildScryfallQueryFromChips) says the same thing to
+// Scryfall, with an explicit "or" for the one-value categories it sends.
 export const COLOR_SEARCH_KEYWORDS: Record<string, string> = {
 	white: "W",
 	blue: "U",
@@ -90,6 +97,7 @@ export type TokenCategory =
 	| "legality"
 	| "border"
 	| "oracle"
+	| "identity"
 	| "text";
 
 export const TYPE_SEARCH_KEYWORDS = [...MAIN_TYPES, "Legendary", "Basic", "Snow", "World"];
@@ -461,6 +469,11 @@ export function categorizeToken(token: string): TokenCategory {
 	// "Retro"), so the explicit prefix is required.
 	if (q.startsWith("border:")) return "border";
 	if (q.startsWith("oracle:")) return "oracle";
+	// "id:ug" (see color-identity.ts). Only a value that names a set of colors counts: "id:simic" and the like stay free
+	// text, which Scryfall's own search understands as typed.
+	if (q.startsWith("id:") && parseIdentityValue(q.slice(3))) return "identity";
+	// "t:dragon": any word of the type line, written the way Scryfall's own operator is (see parseTypeToken).
+	if (parseTypeToken(q)) return "type";
 	if (/^#\d+\S*$/.test(q)) return "cardnum";
 	const numericMatch = parseNumericToken(token);
 	if (numericMatch) return numericMatch.field.category;
@@ -587,7 +600,29 @@ export function oracleTokenMatches(card: SearchableCard, token: string): boolean
 
 export function typeTokenMatches(card: SearchableCard, token: string): boolean {
 	const q = token.trim().toLowerCase();
-	return !!card.typeLine && card.typeLine.toLowerCase().includes(q);
+	const needle = parseTypeToken(q) ?? q;
+	return !!card.typeLine && card.typeLine.toLowerCase().includes(needle);
+}
+
+// "t:dragon" or "type:dragon": one word of the type line, subtype or not (Scryfall's own t: reads a word of the type line
+// the same way, so a list answers exactly what "Add cards" asks). One word because a space ends a chip: a type with two
+// words is typed as two chips. Letters, hyphen and apostrophe only ("Assembly-Worker", "Urza's"). Returns the word in
+// lower case, or null when the token is not of this form (it then stays what it was: free text).
+const TYPE_TOKEN_RE = /^(?:t|type):([\p{L}][\p{L}'’-]*)$/u;
+export function parseTypeToken(token: string): string | null {
+	const match = TYPE_TOKEN_RE.exec(token.trim().toLowerCase());
+	return match ? match[1] : null;
+}
+
+const SUBTYPE_BY_LOWER = new Map(CARD_SUBTYPES.map((name) => [name.toLowerCase(), name]));
+
+// The name of a type as it is written on a card: a main type, a subtype Scryfall lists, else the typed word capitalized.
+function typeDisplayName(lower: string): string {
+	return (
+		TYPE_SEARCH_KEYWORDS.find((t) => t.toLowerCase() === lower) ??
+		SUBTYPE_BY_LOWER.get(lower) ??
+		lower.charAt(0).toUpperCase() + lower.slice(1)
+	);
 }
 
 // These tokens are always built through a suggestion (never typed by hand,
@@ -659,7 +694,7 @@ export function textTokenMatches(card: SearchableCard, token: string, printedNam
 }
 
 export const TOKEN_MATCHERS: Record<
-	Exclude<TokenCategory, "text" | "recentlyadded" | "legality" | "oracle">,
+	Exclude<TokenCategory, "text" | "recentlyadded" | "legality" | "oracle" | "identity">,
 	(card: SearchableCard, token: string) => boolean
 > = {
 	color: colorTokenMatches,
@@ -787,6 +822,8 @@ export function chipTokenToScryfallClause(token: string): string | null {
 			return r ? `${prefix}r:${r}` : null;
 		}
 		case "type": {
+			const typed = parseTypeToken(q);
+			if (typed) return `${prefix}t:${typed}`;
 			const t = TYPE_SEARCH_KEYWORDS.find((t) => t.toLowerCase().startsWith(q));
 			return t ? `${prefix}t:${t.toLowerCase()}` : null;
 		}
@@ -849,6 +886,11 @@ export function chipTokenToScryfallClause(token: string): string | null {
 			// escaped: it would otherwise break the generated clause.
 			const value = q.slice("oracle:".length).trim().replace(/"/g, "");
 			return value ? `${prefix}oracle:"${value}"` : null;
+		}
+		case "identity": {
+			// "Fits inside these colors": written with the explicit <= so the clause does not depend on how Scryfall reads ":".
+			const code = parseIdentityValue(q.slice("id:".length));
+			return code ? `${prefix}id<=${code}` : null;
 		}
 		default:
 			return null;
@@ -944,6 +986,13 @@ export function buildScryfallQueryFromChips(tokens: string[], draft: string): st
 		parts.push(`(${positiveSetCodes.map((c) => `s:${c}`).join(" or ")})`);
 	}
 
+	// A card has ONE rarity and ONE language, so two positive chips of those categories can only mean "either": ANDed (as
+	// Scryfall does with two space-separated clauses) they could never match, "common uncommon" answered nothing. Each
+	// group is merged into one "(r:common or r:uncommon)", written where its first chip stands. What a card can have several
+	// of (colors, types, abilities, legal formats) stays one clause per chip, ANDed, exactly as Scryfall reads it. A negative
+	// chip stays its own "-r:rare": excluding two values at once is a valid AND, like the negative sets above.
+	const orGroups = new Map<TokenCategory, { index: number; clauses: string[] }>();
+
 	tokensAfterSetExtraction.forEach((token) => {
 		const negated = isNegatedToken(token);
 		const base = negated ? stripNegation(token) : token;
@@ -967,9 +1016,23 @@ export function buildScryfallQueryFromChips(tokens: string[], draft: string): st
 			return;
 		}
 		const clause = chipTokenToScryfallClause(token);
-		if (clause) parts.push(clause);
+		if (!clause) return;
+		if (!negated && (cat === "rarity" || cat === "language")) {
+			const group = orGroups.get(cat);
+			if (group) {
+				if (!group.clauses.includes(clause)) group.clauses.push(clause);
+			} else {
+				orGroups.set(cat, { index: parts.length, clauses: [clause] });
+				parts.push("");
+			}
+			return;
+		}
+		parts.push(clause);
 	});
-	return parts.join(" ");
+	orGroups.forEach(({ index, clauses }) => {
+		parts[index] = clauses.length === 1 ? clauses[0] : `(${clauses.join(" or ")})`;
+	});
+	return parts.filter(Boolean).join(" ");
 }
 
 // If both the "set:xyz" and "#number" chips are present (and not excluded),
@@ -1089,8 +1152,10 @@ export function cardMatchesTokens(
 			if (numericTokenMatches(card, negToken, priceOf)) return false;
 			continue;
 		}
+		// A copy of the collection holds its colors, not its color identity: an "id:" chip typed in a list filter is read
+		// as the free text it was before the chip existed (it is only offered by the "Add cards" search, which asks Scryfall).
 		const matcher =
-			cat === "text"
+			cat === "text" || cat === "identity"
 				? (c: SearchableCard, t: string) => textTokenMatches(c, t, printedNameOf?.(c))
 				: cat === "oracle"
 				? oracleTokenMatches
@@ -1119,18 +1184,21 @@ export function cardMatchesTokens(
 		legality: [],
 		border: [],
 		oracle: [],
+		identity: [],
 		text: [],
 	};
-	positiveTokens.forEach((t) => buckets[categorizeToken(t)].push(t));
+	// "identity" tokens are read as free text here, see the negative branch above.
+	positiveTokens.forEach((t) => {
+		const cat = categorizeToken(t);
+		buckets[cat === "identity" ? "text" : cat].push(t);
+	});
 
+	// What a copy has ONE of: two chips can only mean "either", so they are alternatives.
 	const orCategories = [
-		"color",
 		"rarity",
 		"language",
 		"condition",
 		"foil",
-		"type",
-		"keyword",
 		"artist",
 		"set",
 		"cardnum",
@@ -1141,6 +1209,16 @@ export function cardMatchesTokens(
 		if (catTokens.length === 0) continue;
 		const matcher = TOKEN_MATCHERS[cat];
 		if (!catTokens.some((t) => matcher(card, t))) return false;
+	}
+
+	// What a card can have SEVERAL of (colors, types, abilities): every chip must hold, the way Scryfall reads two words
+	// ("legendary creature" is a legendary creature, "blue green" a blue-green card).
+	const andCategories = ["color", "type", "keyword"] as const;
+	for (const cat of andCategories) {
+		const catTokens = buckets[cat];
+		if (catTokens.length === 0) continue;
+		const matcher = TOKEN_MATCHERS[cat];
+		if (!catTokens.every((t) => matcher(card, t))) return false;
 	}
 
 	// Numeric fields: several constraints on the same field form a range
@@ -1156,11 +1234,11 @@ export function cardMatchesTokens(
 
 	if (buckets.recentlyadded.length > 0 && !isRecentlyAdded()) return false;
 
-	// Several formats with OR ("legal:modern" + "legal:legacy" = legal in one
-	// OR the other), same convention as orCategories above.
+	// Several formats with AND ("legal:modern" + "legal:legacy" = legal in both): a card can be legal in many formats, the
+	// same convention as andCategories above and as Scryfall's two space-separated clauses.
 	if (
 		buckets.legality.length > 0 &&
-		!buckets.legality.some((t) => legalityTokenMatches(card, t, legalitiesByScryfallId))
+		!buckets.legality.every((t) => legalityTokenMatches(card, t, legalitiesByScryfallId))
 	)
 		return false;
 
@@ -1296,6 +1374,8 @@ export function recognizeKeywordToken(token: string): RecognizedToken | null {
 	// need for a visual style of its own.
 	if (q === "recent") return { kind: "keyword", label: "Recently added" };
 
+	const typedType = parseTypeToken(q);
+	if (typedType) return { kind: "type", label: `Type: ${typeDisplayName(typedType)}` };
 	const type = TYPE_SEARCH_KEYWORDS.find((t) => t.toLowerCase() === q);
 	if (type) return { kind: "type", label: type };
 
@@ -1366,6 +1446,13 @@ export const SUGGESTABLE_KEYWORDS: SuggestKeyword[] = [
 		matchTexts: [t.toLowerCase()],
 		category: "type",
 	})),
+	// The subtypes, found only after "t:" (never by the bare name, see card-subtypes.ts): "t:dr" offers "Type  Dragon".
+	...CARD_SUBTYPES.map((name): SuggestKeyword => ({
+		value: `t:${name.toLowerCase()}`,
+		display: name,
+		matchTexts: [`t:${name.toLowerCase()}`],
+		category: "type",
+	})),
 	...KEYWORD_ABILITIES.map((k): SuggestKeyword => ({
 		value: k.toLowerCase(),
 		display: k,
@@ -1419,20 +1506,39 @@ export const CATEGORY_LABELS: Record<TokenCategory, string> = {
 	legality: "Format legality",
 	border: "Border",
 	oracle: "Card text",
+	identity: "Color identity",
 	text: "",
 };
+
+// True for a color identity chip ("id:ug", also negated). The "Add cards" bar keeps ONE of them: a second asks for a
+// different set of colors, and two "fits inside" clauses together leave only the colorless cards.
+export function isIdentityToken(token: string): boolean {
+	return categorizeToken(isNegatedToken(token) ? stripNegation(token) : token) === "identity";
+}
+
+// The suggestions of the "id:" chip. NOT part of SUGGESTABLE_KEYWORDS on purpose: that list also feeds the filter bars of
+// the lists, where a card holds its colors and not its color identity, so such a chip could not be answered there.
+export const IDENTITY_SUGGESTIONS: SuggestKeyword[] = IDENTITY_CODES.map(
+	(code): SuggestKeyword => ({
+		value: `id:${code}`,
+		display: `Fits ${identityLabel(code)}`,
+		matchTexts: identityMatchTexts(code),
+		category: "identity",
+	})
+);
 
 /* -------------------------------------------------------------------------- */
 /* English description of the chip bar ("Add cards", add-cards-modal.ts) */
 /* -------------------------------------------------------------------------- */
 
 // "and"/"or" between the values of a single clause — "or" reflects the
-// real semantics of several tokens WITHIN THE SAME category (see
-// cardMatchesTokens/orCategories above: "green" + "blue" = green OR blue),
-// "and" that of the categories that on the contrary combine with AND
-// (oracle:/free text: each phrase must appear). A single value needs no
-// conjunction; two values are written "X and Y" without a comma; three or
-// more use the standard Oxford comma.
+// real semantics of several tokens WITHIN THE SAME one-value category (see
+// cardMatchesTokens/orCategories above: "common" + "uncommon" = common OR
+// uncommon), "and" that of the categories a card can have several of
+// (andCategories: colors, types, abilities, legal formats) and of oracle:/free
+// text (each phrase must appear). A single value needs no conjunction; two
+// values are written "X and Y" without a comma; three or more use the standard
+// Oxford comma.
 function joinPhrase(values: string[], conjunction: "and" | "or"): string {
 	const unique = Array.from(new Set(values.map((v) => v.trim()).filter(Boolean)));
 	if (unique.length === 0) return "";
@@ -1442,6 +1548,8 @@ function joinPhrase(values: string[], conjunction: "and" | "or"): string {
 }
 
 function describeTypeValue(token: string): string {
+	const typed = parseTypeToken(token);
+	if (typed) return typeDisplayName(typed);
 	return TYPE_SEARCH_KEYWORDS.find((t) => t.toLowerCase() === token.trim().toLowerCase()) ?? token.trim();
 }
 
@@ -1477,6 +1585,11 @@ function describeBorderValue(token: string): string {
 	return entry ? entry.label.toLowerCase() : value;
 }
 
+function describeIdentityValue(token: string): string {
+	const code = parseIdentityValue(token.trim().slice("id:".length));
+	return code ? identitySentenceLabel(code) : token.trim();
+}
+
 function describeLegalityValue(token: string): string {
 	const q = token.trim().toLowerCase();
 	const legalityMatch = matchLegalityPrefix(q);
@@ -1510,8 +1623,8 @@ function describeSetValue(
 }
 
 // A single value of a given category, described for the negation clause
-// ("not X") — unlike the positive clauses below (grouped by category with
-// "or"), each negative token excludes independently (see
+// ("not X") — unlike the positive clauses below (grouped by category), each
+// negative token excludes independently (see
 // cardMatchesTokens: AND of negations, each evaluated alone), so no
 // grouping here, one clause per token.
 function describeNegatedValue(
@@ -1546,6 +1659,8 @@ function describeNegatedValue(
 			return `in ${describeLanguageValue(token)}`;
 		case "border":
 			return `with a ${describeBorderValue(token)} border`;
+		case "identity":
+			return `with a color identity that fits within ${describeIdentityValue(token)}`;
 		case "legality": {
 			const legalityMatch = matchLegalityPrefix(token.trim().toLowerCase());
 			return `${legalityMatch?.status ?? "legal"} in ${describeLegalityValue(token)}`;
@@ -1562,9 +1677,10 @@ function describeNegatedValue(
 // add-cards-modal.ts, updateFilterDescription). A DETERMINISTIC snapshot
 // built from the same tables/categories as the rest of this file, NOT real
 // natural-language generation: it faithfully reflects the real semantics of
-// cardMatchesTokens (different categories with AND, several tokens of THE
-// SAME category with OR — except oracle:/free text, with AND, and
-// cmc/price/qty/date, as a range intersection — see its own comment at the
+// cardMatchesTokens (different categories with AND; several tokens of THE
+// SAME category with AND for what a card can have several of — colors, types,
+// abilities, legal formats, oracle:/free text — and with OR for what it has one
+// of, and cmc/price/qty/date as a range intersection — see the comment at the
 // top of this file), but stays mechanical rather than elegant for the most
 // unusual combinations (several negations stacked on very different
 // categories, for example). An unrecognized token (a hand-typed abbreviation
@@ -1583,12 +1699,12 @@ function describeNegatedValue(
 // describeSearchFilters.
 const CATEGORY_CLAUSE_BUILDERS: Partial<Record<TokenCategory, (values: string[]) => string>> = {
 	rarity: (v) => `with ${joinPhrase(v.map((t) => t.toLowerCase()), "or")} rarity`,
-	type: (v) => `of type ${joinPhrase(v.map(describeTypeValue), "or")}`,
+	type: (v) => `of type ${joinPhrase(v.map(describeTypeValue), "and")}`,
 	keyword: (v) =>
 		`with the ${joinPhrase(
 			v.map((t) => `"${describeKeywordValue(t)}"`),
-			"or"
-		)} ability`,
+			"and"
+		)} ${new Set(v.map((t) => t.trim().toLowerCase())).size > 1 ? "abilities" : "ability"}`,
 	oracle: (v) =>
 		`whose rules text mentions ${joinPhrase(
 			v.map((t) => `"${t.slice("oracle:".length).trim()}"`),
@@ -1605,13 +1721,14 @@ const CATEGORY_CLAUSE_BUILDERS: Partial<Record<TokenCategory, (values: string[])
 	condition: (v) => `in ${joinPhrase(v.map(describeConditionValue), "or")} condition`,
 	language: (v) => `in ${joinPhrase(v.map(describeLanguageValue), "or")}`,
 	border: (v) => `with a ${joinPhrase(v.map(describeBorderValue), "or")} border`,
+	identity: (v) => `with a color identity that fits within ${joinPhrase(v.map(describeIdentityValue), "and")}`,
 	// Groups first by the status searched for (legal:/banned:/restricted: —
 	// same "legality" bucket, see cardMatchesTokens) before describing,
 	// otherwise a mix like "legal:modern" + "banned:legacy" in the same query
-	// would wrongly display "legal in Modern or Legacy" — silently wrong for
-	// the second token. Each status group keeps its own internal "or" (same
+	// would wrongly display "legal in Modern and Legacy" — silently wrong for
+	// the second token. Each status group keeps its own internal "and" (same
 	// formats, same status), the groups of different statuses also join with
-	// "or" among themselves — reflects the real semantics of the bucket (OR
+	// "and" among themselves — reflects the real semantics of the bucket (AND
 	// between ALL "legality" tokens, whatever their status, see
 	// cardMatchesTokens).
 	legality: (v) => {
@@ -1624,9 +1741,9 @@ const CATEGORY_CLAUSE_BUILDERS: Partial<Record<TokenCategory, (values: string[])
 		});
 		return joinPhrase(
 			Array.from(byStatus.entries()).map(
-				([status, group]) => `${status} in ${joinPhrase(group.map(describeLegalityValue), "or")}`
+				([status, group]) => `${status} in ${joinPhrase(group.map(describeLegalityValue), "and")}`
 			),
-			"or"
+			"and"
 		);
 	},
 	recentlyadded: () => "recently added",
@@ -1686,7 +1803,7 @@ export function describeSearchFilters(
 	// categoryOrder, both are qualifiers of the SUBJECT, not clauses.
 	let subject = "every card";
 	if (buckets.color?.length) {
-		subject = `every ${joinPhrase(buckets.color.map((t) => t.toLowerCase()), "or")} card`;
+		subject = `every ${joinPhrase(buckets.color.map((t) => t.toLowerCase()), "and")} card`;
 	}
 	if (exactColorValues.length > 0) {
 		subject += ` whose color identity is exactly ${joinPhrase(

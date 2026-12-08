@@ -1,6 +1,7 @@
+import type { Cover } from "../core/price";
 import { Notice, setIcon } from "obsidian";
 import type MTGCollectionPlugin from "../plugin";
-import { artworkUrl } from "../core/card-model";
+import { artworkUrl, pictureKey } from "../core/card-model";
 import { ListIcon } from "../core/data-model";
 import {
 	applySvgColor,
@@ -10,7 +11,9 @@ import {
 	ScryfallSetSummary,
 } from "../api/scryfall";
 import { MANA_ICON_LETTERS, OTHER_ICON_SYMBOLS } from "./entity-icon-options";
+import { addCoverCopyrightIfShown, addCoverCredit, COVER_ART_CLASS, renderPickerMeta } from "../ui/cover-credit";
 import { setSvgMarkup } from "../ui/svg-markup";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /* Sub-screens common to the settings modals (list / wantlist / deck) — */
@@ -37,10 +40,10 @@ export function renderConfirmScreen(
 ) {
 	contentEl.createEl("h2", { text: c.title });
 	contentEl.createEl("p", { text: c.message, cls: "mtg-status" });
-	const row = contentEl.createDiv({ cls: "mtg-svg-btn-row" });
+	const row = contentEl.createDiv({ cls: "mtg-svg-btn-row mtg-confirm-row" });
 	const yesBtn = row.createEl("button", {
 		text: c.confirmLabel,
-		cls: "mtg-remove-btn",
+		cls: "mtg-confirm-danger",
 	});
 	yesBtn.addEventListener("click", c.onConfirm);
 	const noBtn = row.createEl("button", { text: "No, cancel" });
@@ -62,7 +65,7 @@ export function renderConfirmScreen(
 export interface MergeCandidate {
 	id: string;
 	name: string;
-	coverImage?: string;
+	cover?: Cover;
 	totalQty: number;
 }
 
@@ -120,16 +123,20 @@ export function renderMergeTargetScreen(
 		matches.forEach((g) => {
 			const tile = galleryEl.createDiv({ cls: "mtg-copy-card-gallery-tile" });
 			const bg = tile.createDiv({ cls: "mtg-copy-card-gallery-tile-bg" });
-			if (g.coverImage) bg.style.backgroundImage = `url("${g.coverImage}")`;
+			if (g.cover?.image) {
+				tile.addClass(COVER_ART_CLASS);
+				bg.style.backgroundImage = `url("${g.cover.image}")`;
+			}
 			const overlay = tile.createDiv({ cls: "mtg-copy-card-gallery-overlay" });
 			overlay.createDiv({ cls: "mtg-copy-card-gallery-name", text: g.name });
-			overlay.createDiv({ cls: "mtg-copy-card-gallery-meta", text: `${g.totalQty} cards` });
+			renderPickerMeta(overlay, `${formatCount(g.totalQty)} cards`, g.cover);
 			tile.addEventListener("click", () => s.onChoose(g.id));
 			revealTile(tile, stagger);
 		});
 		if (matches.length === 0) {
 			galleryEl.createEl("p", { text: `No ${s.noun} found.`, cls: "mtg-status" });
 		}
+		addCoverCopyrightIfShown(galleryEl, galleryEl);
 	};
 	// Rebuilds ONLY the gallery on each keystroke, never the whole contentEl
 	// via this.draw() — rebuilding this <input> itself would cut the focus in
@@ -144,8 +151,8 @@ export function renderMergeTargetScreen(
 }
 
 // "Cover image": a card of THIS entity, whose artwork replaces the automatic choice (the most expensive,
-// see pickCoverImage/resolveCoverImage, core/price.ts) wherever this group is displayed (section grid,
-// CopyCardModal gallery… — everything goes through groupByList/groupByWantlist/resolveDeckCoverImage, so nothing
+// see pickCover/resolveCover, core/price.ts) wherever this group is displayed (section grid,
+// CopyCardModal gallery… — everything goes through resolveCover/resolveDeckCover, so nothing
 // else to touch). Grid of 3 columns of artworks ONLY (artCropUrl — the Scryfall crop of the art alone, not the
 // full card scan, explicitly requested) with just the name below, discreet. Selection by outline (same recipe as
 // .mtg-set-tile-selected of the main grid: outline, not border, so as never to shift the box on click) rather
@@ -161,6 +168,25 @@ export interface CoverCard {
 	name: string;
 	artCropUrl: string;
 	imageUrl: string;
+	artist?: string;
+}
+
+// One tile per picture: a list holds one row per kind of copy (language, condition, finish) and a deck one per board, so
+// the same artwork came several times. The tile stands for all of them: it carries the key of the current cover when
+// one of them is it, else the first one's, and the artist of the first row that has one.
+function oneCardPerPicture(cards: CoverCard[], currentKey: string | undefined): CoverCard[] {
+	const byPicture = new Map<string, CoverCard>();
+	for (const card of cards) {
+		const picture = pictureKey(card) || card.name;
+		const kept = byPicture.get(picture);
+		if (!kept) {
+			byPicture.set(picture, { ...card });
+			continue;
+		}
+		if (card.key === currentKey) kept.key = card.key;
+		kept.artist = kept.artist || card.artist;
+	}
+	return Array.from(byPicture.values());
 }
 
 export function renderCoverPickerScreen(
@@ -217,12 +243,13 @@ export function renderCoverPickerScreen(
 	autoTile.createDiv({ cls: "mtg-cover-picker-tile-title", text: "Automatic" });
 	autoTile.addEventListener("click", () => selectTile(autoTile, undefined));
 
-	s.cards.forEach((card) => {
+	oneCardPerPicture(s.cards, s.currentKey).forEach((card) => {
 		const tile = grid.createDiv({
 			cls: "mtg-cover-picker-tile" + (card.key === s.currentKey ? " is-selected" : ""),
 		});
 		const art = artworkUrl(card) || card.imageUrl;
 		if (art) {
+			tile.addClass(COVER_ART_CLASS);
 			tile.createEl("img", {
 				cls: "mtg-cover-picker-tile-img",
 				attr: { src: art, loading: "lazy" },
@@ -231,8 +258,10 @@ export function renderCoverPickerScreen(
 			tile.createDiv({ cls: "mtg-cover-picker-tile-img mtg-no-image" });
 		}
 		tile.createDiv({ cls: "mtg-cover-picker-tile-title", text: card.name });
+		if (art) addCoverCredit(tile, card.artist);
 		tile.addEventListener("click", () => selectTile(tile, card.key));
 	});
+	addCoverCopyrightIfShown(grid, grid);
 
 	const row = contentEl.createDiv({ cls: "mtg-svg-btn-row mtg-list-actions-save-row" });
 	const saveBtn = row.createEl("button", { text: "Save", cls: "mtg-search-add-btn" });

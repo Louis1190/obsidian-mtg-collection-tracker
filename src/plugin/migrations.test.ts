@@ -519,3 +519,68 @@ describe("runSettingsMigrations (the runner, at every load and after a restore)"
 		expect(saves(p)).toBe(savesBefore);
 	});
 });
+
+describe("repairTwoFaceCards", () => {
+	const dfc = { card_faces: [{ colors: ["U"], mana_cost: "{3}{U}" }, { colors: ["U"], mana_cost: "" }] };
+	const art = { card_faces: [{ colors: [], mana_cost: "" }, { colors: [], mana_cost: "" }] };
+	const bare = { name: "Front // Back", colors: [], manaCost: "", dateModified: 1000 };
+
+	function withSnapshots(settings: Obj, answers: Obj): TestPlugin {
+		const p = plugin(settings);
+		p.getScryfallImmutableSnapshots = vi.fn(async (ids: string[]) => new Map(ids.filter((id) => answers[id]).map((id) => [id, answers[id]]))) as never;
+		return p;
+	}
+
+	it("fills the colors and the cost in every section, and moves dateModified by one millisecond", async () => {
+		const p = withSnapshots(
+			{
+				collection: [colCard({ ...bare, scryfallId: "d", count: 3 })],
+				wantlist: [wantCard({ ...bare, scryfallId: "d" })],
+				decks: [{ id: "k", name: "Deck", cards: [dc("d", bare)] }],
+			},
+			{ d: dfc }
+		);
+		await p.repairTwoFaceCards();
+		for (const row of [p.settings.collection[0], p.settings.wantlist[0], p.settings.decks[0].cards[0]]) {
+			expect(row.colors).toEqual(["U"]);
+			expect(row.manaCost).toBe("{3}{U}");
+			expect(row.dateModified).toBe(1001);
+		}
+		expect(p.settings.collection[0].count).toBe(3);
+		expect(saves(p)).toBe(1);
+	});
+
+	it("keeps what a row already has and fills only what is missing", async () => {
+		const p = withSnapshots({ collection: [colCard({ ...bare, scryfallId: "d", manaCost: "{9}" })] }, { d: dfc });
+		await p.repairTwoFaceCards();
+		expect(p.settings.collection[0].manaCost).toBe("{9}");
+		expect(p.settings.collection[0].colors).toEqual(["U"]);
+	});
+
+	it("leaves a card with nothing to fill as it is, and saves nothing", async () => {
+		const p = withSnapshots({ collection: [colCard({ ...bare, scryfallId: "a" })] }, { a: art });
+		await p.repairTwoFaceCards();
+		expect(p.settings.collection[0].colors).toEqual([]);
+		expect(p.settings.collection[0].dateModified).toBe(1000);
+		expect(saves(p)).toBe(0);
+	});
+
+	it("asks nothing for a one-name card or a complete row", async () => {
+		const p = withSnapshots({ collection: [colCard({ ...bare, name: "Mountain", scryfallId: "m" }), colCard({ id: "c2", name: "A // B", scryfallId: "d" })] }, { d: dfc });
+		await p.repairTwoFaceCards();
+		expect(p.getScryfallImmutableSnapshots).not.toHaveBeenCalled();
+		expect(saves(p)).toBe(0);
+	});
+
+	it("does nothing when Scryfall does not answer, and does it at a later start", async () => {
+		const answers: Obj = {};
+		const p = withSnapshots({ collection: [colCard({ ...bare, scryfallId: "d" })] }, answers);
+		await p.repairTwoFaceCards();
+		expect(saves(p)).toBe(0);
+		answers.d = dfc;
+		await p.repairTwoFaceCards();
+		expect(p.settings.collection[0].colors).toEqual(["U"]);
+		await p.repairTwoFaceCards();
+		expect(saves(p)).toBe(1);
+	});
+});

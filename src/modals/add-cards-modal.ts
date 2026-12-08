@@ -20,6 +20,7 @@ import {
 } from "./shared-search-ui";
 import { getFinishLabel, getLanguage } from "../core/card-model";
 import { languageCodeOfPrint } from "../core/foreign-print";
+import { addCoverCopyrightIfShown, COVER_ART_CLASS, renderPickerMeta } from "../ui/cover-credit";
 import { createFlagImg } from "../ui/option-icons";
 import {
 	isNegatedToken,
@@ -30,6 +31,8 @@ import {
 	SEARCH_COLLECTOR_NUM_RE,
 	recognizeKeywordToken,
 	SUGGESTABLE_KEYWORDS,
+	IDENTITY_SUGGESTIONS,
+	isIdentityToken,
 	SEARCH_EXCLUDED_CATEGORIES,
 	CATEGORY_LABELS,
 	buildScryfallQueryFromChips,
@@ -39,6 +42,8 @@ import {
 	stripQuotesFromCommittedToken,
 	describeSearchFilters,
 } from "../core/card-search";
+import { identityLabel, parseIdentityValue } from "../core/color-identity";
+import { formatResultsCount } from "../core/results-count";
 import { ListGroup, WantlistGroup } from "../core/price";
 import type { SavedSearchFilter, DeckCard, LinkedSet } from "../core/data-model";
 import { getDeckCardCategory } from "../core/data-model";
@@ -55,6 +60,7 @@ import { setSvgMarkup } from "../ui/svg-markup";
 import { keepFieldFocusOnPress } from "../ui/keep-field-focus";
 import { createAddCardsScan } from "../card-recognition-entry";
 import type { AddCardsScan } from "../card-recognition-types";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /*  Suggested filters (below the search bar)                                  */
@@ -414,6 +420,11 @@ export class AddCardsModal extends Modal {
 			} else if (SEARCH_COLLECTOR_NUM_RE.test(baseToken)) {
 				chip.addClass("mtg-filter-chip-recognized");
 				chip.createSpan({ text: `# ${baseToken.slice(1)}` });
+			} else if (isIdentityToken(baseToken)) {
+				// Drawn here and not by recognizeKeywordToken, which the lists' filter bars share: a list cannot answer this chip.
+				chip.addClass("mtg-filter-chip-recognized");
+				const code = parseIdentityValue(baseToken.trim().slice("id:".length));
+				chip.createSpan({ text: code ? `Fits ${identityLabel(code)}` : baseToken });
 			} else {
 				const recognized = recognizeKeywordToken(baseToken);
 				if (recognized?.kind === "color") {
@@ -472,7 +483,14 @@ export class AddCardsModal extends Modal {
 		});
 
 		const commitToken = (value: string) => {
-			this.chipTokens.push(stripQuotesFromCommittedToken(value));
+			const token = stripQuotesFromCommittedToken(value);
+			// One color identity chip at a time: choosing another replaces the first (two "fits inside" clauses leave only colorless cards).
+			if (isIdentityToken(token)) {
+				for (let i = this.chipTokens.length - 1; i >= 0; i--) {
+					if (isIdentityToken(this.chipTokens[i])) this.chipTokens.splice(i, 1);
+				}
+			}
+			this.chipTokens.push(token);
 			this.chipDraft = "";
 			this.renderSearchChipBar();
 			this.triggerSearch();
@@ -630,7 +648,7 @@ export class AddCardsModal extends Modal {
 		const q = this.chipDraft.trim().toLowerCase();
 		if (!q) return;
 
-		const allStaticMatches = SUGGESTABLE_KEYWORDS.filter(
+		const allStaticMatches = [...SUGGESTABLE_KEYWORDS, ...IDENTITY_SUGGESTIONS].filter(
 			(k) =>
 				!SEARCH_EXCLUDED_CATEGORIES.includes(k.category) &&
 				!this.chipTokens.includes(k.value) &&
@@ -647,7 +665,9 @@ export class AddCardsModal extends Modal {
 		const staticCap =
 			allStaticMatches.length > 0 &&
 			(allStaticMatches.every((k) => k.category === "legality") ||
-				allStaticMatches.every((k) => k.category === "border"))
+				allStaticMatches.every((k) => k.category === "border") ||
+				allStaticMatches.every((k) => k.category === "identity") ||
+				allStaticMatches.every((k) => k.category === "type"))
 				? 10
 				: 5;
 		const staticMatches = allStaticMatches.slice(0, staticCap);
@@ -1035,7 +1055,7 @@ export class AddCardsModal extends Modal {
 		// starting, with enough to understand why and what to do instead.
 		if (count > ADD_ALL_HARD_CAP) {
 			new Notice(
-				`This search found ${count} cards — "Add all" is limited to ${ADD_ALL_HARD_CAP} at a time to avoid freezing Obsidian. Narrow your search (e.g. a set: or color filter) and try again.`,
+				`This search found ${formatCount(count)} cards — "Add all" is limited to ${formatCount(ADD_ALL_HARD_CAP)} at a time to avoid freezing Obsidian. Narrow your search (e.g. a set: or color filter) and try again.`,
 				8000
 			);
 			return;
@@ -1073,7 +1093,7 @@ export class AddCardsModal extends Modal {
 				this.app,
 				this.plugin,
 				this.listGallery.summaries,
-				`${total} card${total === 1 ? "" : "s"}`,
+				`${formatCount(total)} card${total === 1 ? "" : "s"}`,
 				this.listGallery.kind,
 				(listId) => void this.runAddAll(controls, paginating, listId),
 				true
@@ -1136,7 +1156,7 @@ export class AddCardsModal extends Modal {
 			let hasMore = this.hasMorePages;
 			while (hasMore) {
 				page += 1;
-				this.writeResultsCount(`Adding cards… (${controls.length + addedBeyondPage} of ${this.totalCardsFound})`);
+				this.writeResultsCount(`Adding cards… (${formatCount(controls.length + addedBeyondPage)} of ${formatCount(this.totalCardsFound)})`);
 				let cards: ScryfallCard[];
 				let totalCards: number;
 				try {
@@ -1198,7 +1218,7 @@ export class AddCardsModal extends Modal {
 		this.addAllInProgress = false;
 		if (this.addAllGeneration === generation) {
 			this.updateAddAllButtonState();
-			this.setResultsCount(this.currentResultControls.length, this.totalCardsFound);
+			this.setResultsCount(this.currentResultControls.map((c) => c.card), this.totalCardsFound);
 		}
 
 		if (this.addAllBatch && this.addAllBatch.length > 0) {
@@ -1207,7 +1227,7 @@ export class AddCardsModal extends Modal {
 		this.addAllBatch = null;
 
 		const totalAdded = controls.length + addedBeyondPage;
-		new Notice(`Added ${totalAdded} card${totalAdded === 1 ? "" : "s"}.`);
+		new Notice(`Added ${formatCount(totalAdded)} card${totalAdded === 1 ? "" : "s"}.`);
 	}
 
 	// Summary tile of an aggregated "Add all" batch (see
@@ -1251,14 +1271,14 @@ export class AddCardsModal extends Modal {
 		const info = tile.createDiv({ cls: "mtg-search-history-info" });
 		const line1 = info.createDiv({ cls: "mtg-search-history-line1" });
 		line1.createSpan({ cls: "mtg-search-history-name", text: "Add all" });
-		line1.createSpan({ cls: "mtg-search-history-qty", text: `×${batch.length}` });
+		line1.createSpan({ cls: "mtg-search-history-qty", text: `×${formatCount(batch.length)}` });
 		const line2 = info.createDiv({ cls: "mtg-search-history-line2" });
 		// Reuses the destination class (flex:1 + ellipsis) rather than a new CSS
 		// rule — this line has only a single text segment, potentially long
 		// (destination name included), exactly what this class already handles.
 		line2.createSpan({
 			cls: "mtg-search-history-destination-link",
-			text: `${batch.length} distinct card${batch.length === 1 ? "" : "s"} → ${destinationName}`,
+			text: `${formatCount(batch.length)} distinct card${batch.length === 1 ? "" : "s"} → ${destinationName}`,
 		});
 
 		tile.createDiv({ cls: "mtg-search-history-divider" });
@@ -1544,14 +1564,14 @@ export class AddCardsModal extends Modal {
 	// displays "X of Y cards found" as long as there are pages left to load (Y
 	// > X) — otherwise the usual plain "N cards found", including when `total`
 	// is supplied but equal to `count` (everything is already displayed,
-	// nothing to distinguish).
-	private setResultsCount(count: number | null, total?: number) {
-		if (count === null) return;
-		this.writeResultsCount(
-			total !== undefined && total > count
-				? `${count} of ${total} cards found`
-				: `${count} card${count === 1 ? "" : "s"} found`
-		);
+	// nothing to distinguish). Once everything is loaded and some cards come in
+	// several printings, the line gives both numbers ("20 cards · 35 printings",
+	// core/results-count.ts). It takes the cards, not their number, to count the
+	// different ones; the callers that run before the tiles are drawn pass the
+	// page they are about to draw.
+	private setResultsCount(cards: readonly ScryfallCard[] | null, total?: number) {
+		if (cards === null) return;
+		this.writeResultsCount(formatResultsCount(cards, total));
 	}
 
 	private clearResultsCount() {
@@ -1593,7 +1613,7 @@ export class AddCardsModal extends Modal {
 				this.clearResultsCount();
 				return;
 			}
-			this.setResultsCount(cards.length, totalCards);
+			this.setResultsCount(cards, totalCards);
 			// No arbitrary cap here: cards.length is already bounded to 175 by
 			// Scryfall (a single page) — beyond that, hasMore/the "Load more" button
 			// below take over rather than a local slice(0, 40), which artificially
@@ -1665,7 +1685,7 @@ export class AddCardsModal extends Modal {
 		this.resetResults();
 
 		if (cards.length === 0) {
-			this.setResultsCount(0);
+			this.setResultsCount([]);
 			this.resultsEl.createEl("p", {
 				text: "No card found.",
 				cls: "mtg-status",
@@ -1673,7 +1693,7 @@ export class AddCardsModal extends Modal {
 			return;
 		}
 
-		this.setResultsCount(cards.length, totalCards);
+		this.setResultsCount(cards, totalCards);
 		// Same reasoning as loadDefaultResults above: no local cap, hasMore/"Load
 		// more" take over beyond the 1st page.
 		cards.forEach((card, i) => this.renderResult(card, i));
@@ -1750,7 +1770,7 @@ export class AddCardsModal extends Modal {
 			this.loadMoreEl = null;
 			const startIndex = this.currentResultControls.length;
 			cards.forEach((card, i) => this.renderResult(card, startIndex + i));
-			this.setResultsCount(this.currentResultControls.length, totalCards);
+			this.setResultsCount(this.currentResultControls.map((c) => c.card), totalCards);
 			this.updateAddAllButtonState();
 			if (hasMore) this.renderLoadMoreTile();
 		} catch {
@@ -2513,7 +2533,7 @@ export class AddCardsModal extends Modal {
 	}
 
 	private updateHistoryTileQuantity(hEntry: HistoryEntry) {
-		hEntry.quantityEl?.setText(`×${historyEntryTotalCount(hEntry)}`);
+		hEntry.quantityEl?.setText(`×${formatCount(historyEntryTotalCount(hEntry))}`);
 	}
 
 	private updateHistoryTileState(hEntry: HistoryEntry) {
@@ -2881,7 +2901,7 @@ class AddAllConfirmModal extends Modal {
 		contentEl.addClass("mtg-list-actions-modal");
 		contentEl.createEl("h2", { text: "Add all cards?" });
 		contentEl.createEl("p", {
-			text: `Are you sure you want to add all ${this.count} card${
+			text: `Are you sure you want to add all ${formatCount(this.count)} card${
 				this.count === 1 ? "" : "s"
 			} from this search?`,
 		});
@@ -3042,13 +3062,17 @@ export class SelectListModal extends Modal {
 			.forEach((summary) => {
 				const tile = this.galleryEl.createDiv({ cls: "mtg-copy-card-gallery-tile" });
 				const bg = tile.createDiv({ cls: "mtg-copy-card-gallery-tile-bg" });
-				if (summary.coverImage) bg.style.backgroundImage = `url("${summary.coverImage}")`;
+				if (summary.cover.image) {
+					tile.addClass(COVER_ART_CLASS);
+					bg.style.backgroundImage = `url("${summary.cover.image}")`;
+				}
 				const overlay = tile.createDiv({ cls: "mtg-copy-card-gallery-overlay" });
 				overlay.createDiv({ cls: "mtg-copy-card-gallery-name", text: summary.name });
-				overlay.createDiv({ cls: "mtg-copy-card-gallery-meta", text: `${summary.totalQty} cards` });
+				renderPickerMeta(overlay, `${formatCount(summary.totalQty)} cards`, summary.cover);
 				tile.addEventListener("click", () => this.confirm(summary.id));
 				this.revealTile(tile, stagger);
 			});
+		addCoverCopyrightIfShown(this.galleryEl, this.galleryEl);
 	}
 
 	// A click on a tile adds directly, like CopyCardModal — no intermediate

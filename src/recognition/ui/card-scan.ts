@@ -16,6 +16,7 @@ import type { Proposal } from "../reading";
 import { languageOfCard, type Photo, type RecognitionScanOptions, type ScanResult } from "../scan";
 import { ReaderUnsupportedError } from "../wasm-simd";
 import { renderPhotoPreview, type PhotoPreview } from "./scan-photo-preview";
+import { formatCount } from "../../core/number-format";
 
 /** The part of `CardRecognition` (recognition/service.ts) this file uses. */
 export interface ScanRecognition {
@@ -180,8 +181,8 @@ function noteFor(match: PrintingMatch, cards: readonly ScryfallCard[], printed: 
 			return `The number printed on your card looked like ${printed?.number}: the closest edition is shown first. Check it against your card.`;
 		default:
 			// a title the reader was not sure of is a guess (the single readings behind such a guess were the wrong card as often as the right one on the old cards tried): say so
-			if (weak) return cards.length === 1 ? "1 possible card from your photo, but its name was only partly read. Check it against your card." : `${cards.length} editions of the possible cards from your photo, but the name was only partly read. Check them against your card.`;
-			return cards.length === 1 ? "1 possible card from your photo" : `${cards.length} editions of the possible cards from your photo. Pick the one that matches your card.`;
+			if (weak) return cards.length === 1 ? "1 possible card from your photo, but its name was only partly read. Check it against your card." : `${formatCount(cards.length)} editions of the possible cards from your photo, but the name was only partly read. Check them against your card.`;
+			return cards.length === 1 ? "1 possible card from your photo" : `${formatCount(cards.length)} editions of the possible cards from your photo. Pick the one that matches your card.`;
 	}
 }
 

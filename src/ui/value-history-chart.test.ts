@@ -103,8 +103,8 @@ describe("renderValueHistoryChart — the drawing", () => {
 
 	it("has a text alternative", () => {
 		const label = draw(SERIES).querySelector("svg")!.getAttribute("aria-label")!;
-		expect(label).toContain("$1000.00");
-		expect(label).toContain("$1300.00");
+		expect(label).toContain("$1,000.00");
+		expect(label).toContain("$1,300.00");
 		expect(label).toContain("Nov 22");
 	});
 
@@ -130,11 +130,11 @@ describe("renderValueHistoryChart — reading a point", () => {
 		const plot = sized(host);
 		move(plot, 5);
 		expect(tip(host).classList.contains("is-visible")).toBe(true);
-		expect(tip(host).textContent).toBe("Nov 20 · 10 cards$1000.00");
+		expect(tip(host).textContent).toBe("Nov 20 · 10 cards$1,000.00");
 		move(plot, 160);
-		expect(tip(host).textContent).toBe("Nov 21 · 11 cards$1100.00");
+		expect(tip(host).textContent).toBe("Nov 21 · 11 cards$1,100.00");
 		move(plot, 295);
-		expect(tip(host).textContent).toBe("Nov 22 · 12 cards$1300.00");
+		expect(tip(host).textContent).toBe("Nov 22 · 12 cards$1,300.00");
 	});
 
 	it("says '1 card' for one", () => {

@@ -20,6 +20,7 @@ import {
 	writeExportFile,
 	writeToDeviceFolder,
 } from "../ui/vault-export";
+import { formatCount } from "../core/number-format";
 
 // Beyond that, the list says to keep typing to narrow down — a vault of
 // several hundred folders has no interest in rendering them all at once on a
@@ -344,7 +345,7 @@ export class ExportDestinationModal extends Modal {
 		if (matches.length > MAX_FOLDER_ROWS) {
 			listEl.createDiv({
 				cls: "mtg-export-folder-empty",
-				text: `Showing the first ${MAX_FOLDER_ROWS} of ${matches.length} folders — type to narrow the list.`,
+				text: `Showing the first ${MAX_FOLDER_ROWS} of ${formatCount(matches.length)} folders — type to narrow the list.`,
 			});
 		}
 	}

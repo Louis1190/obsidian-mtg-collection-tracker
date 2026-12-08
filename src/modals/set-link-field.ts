@@ -4,6 +4,7 @@ import type { LinkedSet } from "../core/data-model";
 import type { ScryfallSetSummary } from "../api/scryfall";
 import { ListSetSuggestion, searchSets, suggestSetsForLists } from "../core/set-link";
 import { setHasVariants } from "../core/set-progress";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /*  Linking a list to a set: the "Set" field (new list and list settings),    */
@@ -189,15 +190,15 @@ export function renderSetField(
 	draw();
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const plural = (n: number, word: string) => `${formatCount(n)} ${word}${n === 1 ? "" : "s"}`;
 
 // Why this set is suggested, in one sentence.
 export function describeSuggestion(s: ListSetSuggestion): string {
 	const set = `${s.set.name} (${s.set.code.toUpperCase()})`;
 	if (s.inSet < s.total) {
-		return `${s.inSet} of ${s.total} cards in this list are from ${set}, the others from sets attached to it (tokens, promos…).`;
+		return `${formatCount(s.inSet)} of ${formatCount(s.total)} cards in this list are from ${set}, the others from sets attached to it (tokens, promos…).`;
 	}
-	return s.total === 1 ? `The only card in this list is from ${set}.` : `All ${s.total} cards in this list are from ${set}.`;
+	return s.total === 1 ? `The only card in this list is from ${set}.` : `All ${formatCount(s.total)} cards in this list are from ${set}.`;
 }
 
 // Under the "Set" field of the list settings, once the set list is known: the link suggested for this list, and the
@@ -224,7 +225,7 @@ export function renderSetSuggestions(
 		if (suggestions.some((x) => x.listId !== s.listId)) {
 			const reviewBtn = box.createEl("button", {
 				cls: "mtg-modal-cancel-btn mtg-set-review-btn",
-				text: `Review all suggested links (${suggestions.length})`,
+				text: `Review all suggested links (${formatCount(suggestions.length)})`,
 			});
 			reviewBtn.addEventListener("click", s.onReview);
 		}

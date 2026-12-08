@@ -13,6 +13,7 @@ import {
 	snapshotScalars,
 } from "../core/settings-merge";
 import type MTGCollectionPlugin from "../plugin";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /* Multi-device synchronization of data.json (2026-10-03).
@@ -64,7 +65,8 @@ const SAVE_RETRY_MS = 5000;
 // endlessly send each other back their own version of a same setting (each
 // judging that the other has "changed nothing") would rewrite 6 MB every few
 // seconds, without end; here the loop stops by itself and the next real
-// modification takes over.
+// modification takes over. What it holds back is not forgotten (it would be lost at
+// the next start): it is written once after the pause, or when the plugin unloads.
 export const MERGE_WRITE_WINDOW_MS = 2 * 60 * 1000;
 export const MERGE_WRITE_MAX = 4;
 
@@ -295,6 +297,7 @@ export function persistSettings(this: MTGCollectionPlugin): Promise<void> {
 		prepareLocal(this);
 		await reconcileUntilStable(this, path);
 		await writeToDisk(this, path);
+		this.mergeCatchUpUsed = false;
 	}).then(() => {
 		// Failed write: a single deferred new attempt — Obsidian silently
 		// swallowed this kind of failure (saveData), the change then remained in
@@ -320,16 +323,22 @@ export function checkForExternalChange(this: MTGCollectionPlugin, _reason = "pol
 		// The file hasn't moved: nothing to merge, so nothing to prepare either.
 		const st = await this.app.vault.adapter.stat(path);
 		const known = this.diskSig;
-		if (!st || (known && known.mtime === st.mtime && known.size === st.size)) return;
-		prepareLocal(this);
-		const { needsWrite } = await reconcileUntilStable(this, path);
-		if (!needsWrite) return;
+		const unchanged = !st || (known && known.mtime === st.mtime && known.size === st.size);
 		const now = Date.now();
 		this.mergeWrites = this.mergeWrites.filter((t) => now - t < MERGE_WRITE_WINDOW_MS);
+		// What the safeguard held back is written once its pause is over, even though the file has not moved since. Once
+		// only until the next local change: two devices answering each other must still come to a stop.
+		const catchUp = this.mergeWriteHeld && !this.mergeCatchUpUsed && this.mergeWrites.length === 0;
+		if (unchanged && !catchUp) return;
+		prepareLocal(this);
+		const { needsWrite } = await reconcileUntilStable(this, path);
+		if (!needsWrite && !catchUp) return;
 		if (this.mergeWrites.length >= MERGE_WRITE_MAX) {
-			console.warn("MTG Collection Tracker: too many merge rewrites in a row, pausing until the next local change.");
+			console.warn("MTG Collection Tracker: too many merge rewrites in a row, pausing.");
+			this.mergeWriteHeld = true;
 			return;
 		}
+		if (catchUp) this.mergeCatchUpUsed = true;
 		this.mergeWrites.push(now);
 		await writeToDisk(this, path);
 	});
@@ -417,8 +426,8 @@ export function mergeForeignText(
 		void saveSyncBackup(plugin, "local", JSON.stringify(local));
 		const what =
 			report.removed >= BIG_REMOVAL_THRESHOLD
-				? `removed ${report.removed} items`
-				: `added ${report.added} items`;
+				? `removed ${formatCount(report.removed)} items`
+				: `added ${formatCount(report.added)} items`;
 		new Notice(
 			`MTG Collection Tracker: another device ${what}. A copy of this device's previous data was kept in ${SYNC_BACKUP_DIR}.`,
 			12000
@@ -508,7 +517,10 @@ async function writeToDisk(plugin: MTGCollectionPlugin, path: string): Promise<v
 	// collection, and it is read back by a machine only. Nothing depends on the layout: every reader parses, and a file left
 	// indented by an older version simply differs from this text, so the first save after the update rewrites it once.
 	const text = JSON.stringify(omitDeviceLocal(plugin.settings));
-	if (text === plugin.diskText) return; // the disk already has exactly this state
+	if (text === plugin.diskText) {
+		plugin.mergeWriteHeld = false;
+		return; // the disk already has exactly this state
+	}
 	const adapter = plugin.app.vault.adapter;
 	const mtime = Date.now();
 	plugin.saveFailed = false;
@@ -528,6 +540,7 @@ async function writeToDisk(plugin: MTGCollectionPlugin, path: string): Promise<v
 	}
 	const st = await adapter.stat(path);
 	plugin.diskText = text;
+	plugin.mergeWriteHeld = false;
 	if (st && Math.abs(st.mtime - mtime) <= WRITE_RACE_TOLERANCE_MS) {
 		plugin.diskSig = { mtime: st.mtime, size: st.size };
 	} else {

@@ -1,6 +1,6 @@
 import { Modal, App, Notice } from "obsidian";
 import { LEGALITY_SEARCH_FORMATS } from "../core/card-search";
-import { resolveDeckCoverImage } from "../core/price";
+import { resolveDeckCover } from "../core/price";
 import type MTGCollectionPlugin from "../plugin";
 import { applyModalOpenAnimation, addModalCloseButton, closeModalAnimated } from "../ui/modal-animation";
 import type { MTGCollectionView } from "../view";
@@ -23,6 +23,7 @@ import {
 	renderDisplaySettings,
 	renderSaveRow,
 } from "./entity-settings-controls";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /*  Deck actions modal ("...")                                                */
@@ -100,7 +101,7 @@ export class DeckSettingsModal extends Modal {
 			const cardCount = deck.cards.length;
 			renderConfirmScreen(contentEl, {
 				title: "Clear deck?",
-				message: `Are you sure you want to remove all ${cardCount} card(s) from "${deck.name}"? The deck itself will be kept. This cannot be undone.`,
+				message: `Are you sure you want to remove all ${formatCount(cardCount)} card(s) from "${deck.name}"? The deck itself will be kept. This cannot be undone.`,
 				confirmLabel: "Yes, clear",
 				onConfirm: () => {
 					this.plugin.clearDeck(deck.id);
@@ -127,7 +128,7 @@ export class DeckSettingsModal extends Modal {
 				candidates: otherDecks.map((d) => ({
 					id: d.id,
 					name: d.name,
-					coverImage: resolveDeckCoverImage(d.cards, d.coverCardId),
+					cover: resolveDeckCover(d.cards, d.coverCardId),
 					totalQty: d.cards.reduce((sum, c) => sum + c.count, 0),
 				})),
 				onChoose: (targetId) => {
@@ -148,7 +149,7 @@ export class DeckSettingsModal extends Modal {
 				noun: "deck",
 				cards: [...deck.cards]
 					.sort((a, b) => a.name.localeCompare(b.name))
-					.map((c) => ({ key: c.scryfallId, name: c.name, artCropUrl: c.artCropUrl, imageUrl: c.imageUrl })),
+					.map((c) => ({ key: c.scryfallId, name: c.name, artCropUrl: c.artCropUrl, imageUrl: c.imageUrl, artist: c.artist })),
 				currentKey: deck.coverCardId,
 				save: (key) => this.plugin.setDeckCoverCard(deck.id, key),
 				onDone: () => {

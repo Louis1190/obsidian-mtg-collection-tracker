@@ -1573,3 +1573,24 @@ describe("a card object after 2027-01-01: no `normal`, `small` or `art_crop` any
 		expect(getArtCropUrl({})).toBe("");
 	});
 });
+
+// Scryfall refuses a whole request of 75 for ONE identifier that is not a UUID (read on the live API: 400, "An `id`
+// identifier must be a valid UUID"). Such an id could arrive through the Scryfall id column of an imported CSV file until
+// 2026-12-08, and it stays in the data: the 74 others then got no picture and no new price.
+describe("one malformed card id among good ones", () => {
+	const good = "11111111-2222-3333-4444-555555555555";
+	const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+	it("the other cards still get their data", async () => {
+		resetScryfallStrictGateForTests();
+		mockRequestUrl.mockImplementation((params) => {
+			const ids = (JSON.parse((params as { body: string }).body) as { identifiers: { id: string }[] }).identifiers.map((i) => i.id);
+			const answer = ids.every((id) => uuid.test(id))
+				? { status: 200, json: { data: ids.map((id) => makeScryfallCard({ id })) }, headers: {} }
+				: { status: 400, json: { object: "error", code: "bad_request" }, headers: {} };
+			return Promise.resolve(answer) as never;
+		});
+		const found = await fetchScryfallCollection(["N/A", good]);
+		expect(found.has(good)).toBe(true);
+	});
+});

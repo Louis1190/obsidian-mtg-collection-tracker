@@ -5,6 +5,7 @@ import {
 	finishHasFoilLook,
 	WantlistCard,
 } from "../core/card-model";
+import { addCoverCopyrightIfShown, addCoverCredit, COVER_ART_CLASS } from "../ui/cover-credit";
 import { openPickerMenu } from "../ui/picker-menu";
 import { getRarityColor, applySvgColor, toCsvField } from "../api/scryfall";
 import {
@@ -27,7 +28,7 @@ import {
 	displayedPriceOf,
 	cardValue,
 	formatMoney,
-	pickCoverImage,
+	pickCover,
 	WantlistGroup,
 	groupByWantlist,
 } from "../core/price";
@@ -53,6 +54,7 @@ import { MergeWantlistsModal } from "../modals/merge-modals";
 import { WantlistCardDetailModal } from "../modals/wantlist-card-detail-modal";
 import type { MTGCollectionView } from "../view";
 import { setSvgMarkup } from "../ui/svg-markup";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /*  My Wantlists: section/grid/detail rendering, row + tile building,
@@ -150,7 +152,7 @@ export function renderWantlistBulkActionsBar(this: MTGCollectionView,
 
 	bar.createSpan({
 		cls: "mtg-bulk-actions-count",
-		text: `${this.selectedWantlistCardIds.size} selected`,
+		text: `${formatCount(this.selectedWantlistCardIds.size)} selected`,
 	});
 
 	const selectionUtils = bar.createDiv({ cls: "mtg-bulk-selection-utils" });
@@ -208,7 +210,7 @@ export function renderWantlistBulkActionsBar(this: MTGCollectionView,
 					const count = this.selectedWantlistCardIds.size;
 					this.plugin.bulkMoveWantlistCardsToWantlist(selectedIds(), w.id);
 					this.selectedWantlistCardIds.clear();
-					new Notice(`Moved ${count} card(s) to "${w.name}".`);
+					new Notice(`Moved ${formatCount(count)} card(s) to "${w.name}".`);
 					this.render();
 				},
 			})),
@@ -255,7 +257,7 @@ export function renderWantlistBulkActionsBar(this: MTGCollectionView,
 		const commit = () => {
 			const count = this.selectedWantlistCardIds.size;
 			this.plugin.bulkSetWantlistCardCount(selectedIds(), Number(input.value));
-			new Notice(`Quantity set to ${Math.max(1, Math.floor(Number(input.value)) || 1)} for ${count} card(s).`);
+			new Notice(`Quantity set to ${formatCount(Math.max(1, Math.floor(Number(input.value)) || 1))} for ${formatCount(count)} card(s).`);
 			this.render();
 		};
 		input.addEventListener("blur", commit);
@@ -328,7 +330,7 @@ export function renderWantlistBulkActionsBar(this: MTGCollectionView,
 			const count = this.selectedWantlistCardIds.size;
 			this.plugin.bulkRemoveWantlistCards(selectedIds());
 			this.selectedWantlistCardIds.clear();
-			new Notice(`Deleted ${count} card(s).`);
+			new Notice(`Deleted ${formatCount(count)} card(s).`);
 			this.render();
 		});
 		cancelBtn.addEventListener("click", () => this.render());
@@ -361,7 +363,7 @@ export function copyWantlistSelectionTxt(this: MTGCollectionView) {
 	const count = this.selectedWantlistCardIds.size;
 	navigator.clipboard
 		.writeText(this.wantlistSelectionTxtLines())
-		.then(() => new Notice(`Copied ${count} card(s) to clipboard.`))
+		.then(() => new Notice(`Copied ${formatCount(count)} card(s) to clipboard.`))
 		.catch(() => new Notice("Could not copy to clipboard."));
 }
 
@@ -397,7 +399,7 @@ export function copyWantlistTxt(this: MTGCollectionView, wantlistId: string) {
 	const cardCount = this.plugin.settings.wantlist.filter((c) => c.listId === wantlistId).length;
 	navigator.clipboard
 		.writeText(this.wantlistTxtLines(wantlistId))
-		.then(() => new Notice(`Copied ${cardCount} card(s) to clipboard.`))
+		.then(() => new Notice(`Copied ${formatCount(cardCount)} card(s) to clipboard.`))
 		.catch(() => new Notice("Could not copy to clipboard."));
 }
 
@@ -407,20 +409,23 @@ export function exportWantlistSelectionCsv(this: MTGCollectionView) {
 	this.downloadWantlistCsv(cards, "mtg-wantlist-selection.csv");
 }
 
+// Same format as buildListCsvString (collection-render.ts), without Language/Condition (a wantlist card is not yet
+// owned) nor the grading columns, and "Wantlist" in place of "List".
 export function buildWantlistCsvString(this: MTGCollectionView, cards: WantlistCard[]): string {
-	const header = "Name,Set,SetCode,CollectorNumber,Rarity,Count,Finish,PriceUsd,Wantlist\n";
+	const header = "Name,Set,SetCode,CollectorNumber,Rarity,Count,Finish,PriceUsd,Wantlist,ScryfallId\n";
 	const rows = cards
 		.map((c) =>
 			[
 				toCsvField(c.name),
 				toCsvField(c.setName),
-				c.setCode,
-				c.collectorNumber,
-				c.rarity,
+				toCsvField(c.setCode),
+				toCsvField(c.collectorNumber),
+				toCsvField(c.rarity),
 				c.count,
-				c.finish,
-				c.priceUsd,
+				toCsvField(c.finish),
+				toCsvField(c.priceUsd),
 				toCsvField(this.plugin.settings.wantlists.find((w) => w.id === c.listId)?.name ?? ""),
+				toCsvField(c.scryfallId),
 			].join(",")
 		)
 		.join("\n");
@@ -506,7 +511,7 @@ export function renderWantlistsSection(this: MTGCollectionView) {
 		// cards stay in totalCards/totalValue.
 		const realWantlistCount = this.plugin.settings.wantlists.filter((w) => !w.isInbox).length;
 		this.headerStatsEl.setText(
-			`${realWantlistCount} wantlists · ${totalCards} cards · ${formatMoney(totalValue, currency)}`
+			`${formatCount(realWantlistCount)} wantlists · ${formatCount(totalCards)} cards · ${formatMoney(totalValue, currency)}`
 		);
 	}
 
@@ -589,7 +594,7 @@ export function renderWantlistGrid(this: MTGCollectionView) {
 				cards: allCards,
 				totalQty: allCards.reduce((s, c) => s + c.count, 0),
 				totalValue: allCards.reduce((s, c) => s + cardValue(c, this.plugin.settings.priceCurrency), 0),
-				coverImage: pickCoverImage(allCards, this.plugin.settings.priceCurrency),
+				cover: pickCover(allCards, this.plugin.settings.priceCurrency),
 			});
 		}
 		// Phone carousel + page dots, same as My Collection's pinned row (view/pinned-carousel.ts).
@@ -670,6 +675,7 @@ export function renderWantlistGrid(this: MTGCollectionView) {
 	});
 
 	groups.forEach((group) => this.renderWantlistTile(grid, group));
+	addCoverCopyrightIfShown(this.bodyEl, grid);
 }
 
 
@@ -692,9 +698,11 @@ export function renderWantlistTile(this: MTGCollectionView, grid: HTMLElement, g
 	// image/gradient, fixed dark gray instead (.mtg-set-tile-all-wanted,
 	// modeled on .mtg-set-tile-all-cards) — see renderListTile for the full
 	// reasoning, transposed as is here.
-	if (group.coverImage && !isInbox && !isVirtual) {
+	const showsArt = !!group.cover.image && !isInbox && !isVirtual;
+	if (showsArt) {
+		tile.addClass(COVER_ART_CLASS);
 		const bg = tile.createDiv({ cls: "mtg-set-tile-bg" });
-		bg.style.backgroundImage = `linear-gradient(180deg, rgba(0,0,0,0.15), rgba(0,0,0,0.85)), url("${group.coverImage}")`;
+		bg.style.backgroundImage = `linear-gradient(180deg, rgba(0,0,0,0.15), rgba(0,0,0,0.85)), url("${group.cover.image}")`;
 	}
 	const content = tile.createDiv({ cls: "mtg-set-tile-content" });
 
@@ -736,12 +744,14 @@ export function renderWantlistTile(this: MTGCollectionView, grid: HTMLElement, g
 	textParent.createDiv({ cls: "mtg-set-tile-name", text: group.name });
 	textParent.createDiv({
 		cls: "mtg-set-tile-meta",
-		text: `${group.cards.length} unique · ${group.totalQty} cards`,
+		text: `${formatCount(group.cards.length)} unique · ${formatCount(group.totalQty)} cards`,
 	});
-	textParent.createDiv({
+	const foot = textParent.createDiv({ cls: "mtg-set-tile-foot" });
+	foot.createDiv({
 		cls: "mtg-set-tile-value",
 		text: formatMoney(group.totalValue, this.plugin.settings.priceCurrency),
 	});
+	if (showsArt) addCoverCredit(foot, group.cover.artist);
 
 	// Gallery selection mode: "All wanted" (virtual aggregate) and "Inbox" (system
 	// wantlist) are never selectable — see nonSelectable above.
@@ -794,7 +804,7 @@ export function renderWantlistGalleryBulkActionsBar(this: MTGCollectionView,
 
 	bar.createSpan({
 		cls: "mtg-bulk-actions-count",
-		text: `${this.selectedWantlistIds.size} selected`,
+		text: `${formatCount(this.selectedWantlistIds.size)} selected`,
 	});
 
 	const selectionUtils = bar.createDiv({ cls: "mtg-bulk-selection-utils" });
@@ -867,7 +877,7 @@ export function renderWantlistGalleryBulkActionsBar(this: MTGCollectionView,
 						const count = this.selectedWantlistIds.size;
 						navigator.clipboard
 							.writeText(this.wantlistGroupsToTxtLines(selectedGroups()))
-							.then(() => new Notice(`Copied ${count} wantlist(s) to clipboard.`))
+							.then(() => new Notice(`Copied ${formatCount(count)} wantlist(s) to clipboard.`))
 							.catch(() => new Notice("Could not copy to clipboard."));
 					},
 				},
@@ -927,7 +937,7 @@ export function renderWantlistGalleryBulkActionsBar(this: MTGCollectionView,
 			const count = this.selectedWantlistIds.size;
 			this.plugin.bulkDeleteWantlists(Array.from(this.selectedWantlistIds));
 			this.selectedWantlistIds.clear();
-			new Notice(`Deleted ${count} wantlist(s).`);
+			new Notice(`Deleted ${formatCount(count)} wantlist(s).`);
 			this.render();
 		});
 		cancelBtn.addEventListener("click", () => this.render());
@@ -955,7 +965,7 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 					(s, c) => s + cardValue(c, this.plugin.settings.priceCurrency),
 					0
 				),
-				coverImage: pickCoverImage(this.plugin.settings.wantlist, this.plugin.settings.priceCurrency),
+				cover: pickCover(this.plugin.settings.wantlist, this.plugin.settings.priceCurrency),
 		  }
 		: groupByWantlist(
 				this.plugin.settings.wantlists,
@@ -979,13 +989,13 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 	const stickyHeader = this.bodyEl.createDiv({ cls: "mtg-detail-sticky-header" });
 
 	// See renderListDetail for the full reasoning — group.coverImage already
-	// computed above (pickCoverImage/groupByWantlist, core/price.ts).
+	// computed above (pickCover/groupByWantlist, core/price.ts).
 	const headerBanner = stickyHeader.createDiv({ cls: "mtg-detail-header-banner" });
-	if (group.coverImage) {
+	if (group.cover.image) {
 		const bannerBg = headerBanner.createDiv({ cls: "mtg-detail-banner-bg" });
-		bannerBg.style.backgroundImage = `url("${group.coverImage}")`;
+		bannerBg.style.backgroundImage = `url("${group.cover.image}")`;
 		headerBanner.createDiv({ cls: "mtg-detail-banner-scrim" });
-		// The title and its stats sit on the dark scrim: `.theme-light` has to know there is one (styles.css, `.has-cover`).
+		// The title and its stats sit on the dark scrim: `.mtg-scheme-light` has to know there is one (styles.css, `.has-cover`).
 		headerBanner.addClass("has-cover");
 	}
 
@@ -1022,7 +1032,7 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 	}
 	renderDetailStats(
 		titleInfo,
-		`${group.cards.length} unique · ${group.totalQty} cards`,
+		`${formatCount(group.cards.length)} unique · ${formatCount(group.totalQty)} cards`,
 		formatMoney(group.totalValue, this.plugin.settings.priceCurrency)
 	);
 
@@ -1308,7 +1318,7 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 			const totalQty = fullGroupCards.reduce((s, c) => s + c.count, 0);
 			rightEl.createSpan({
 				cls: "mtg-group-header-count",
-				text: `${fullGroupCards.length} unique · ${totalQty} ${totalQty === 1 ? "card" : "cards"}`,
+				text: `${formatCount(fullGroupCards.length)} unique · ${formatCount(totalQty)} ${totalQty === 1 ? "card" : "cards"}`,
 			});
 			const chevronEl = rightEl.createDiv({ cls: "mtg-group-header-chevron" });
 			setIcon(chevronEl, "chevron-down");

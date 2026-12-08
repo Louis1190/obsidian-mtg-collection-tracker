@@ -18,6 +18,7 @@ import {
 import { applyModalOpenAnimation, closeModalAnimated, addModalCloseButton } from "../ui/modal-animation";
 import { openPickerMenu } from "../ui/picker-menu";
 import { SelectListModal } from "./add-cards-modal";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /*  The cards a list linked to a set still misses                             */
@@ -106,7 +107,7 @@ export class MissingCardsModal extends Modal {
 		// The sizes tell where the base set ends; asked here too in case the list view has not had them yet.
 		this.plugin.ensureSetSizes();
 		const [cards] = await Promise.all([
-			this.plugin.getSetCards(code, (loaded, total) => progressEl?.setText(`Loading the cards of the set… ${loaded} of ${total}`)),
+			this.plugin.getSetCards(code, (loaded, total) => progressEl?.setText(`Loading the cards of the set… ${formatCount(loaded)} of ${formatCount(total)}`)),
 			this.plugin.setSizesInFlight ?? Promise.resolve(),
 		]);
 		if (!this.isShown) return;
@@ -159,14 +160,14 @@ export class MissingCardsModal extends Modal {
 		const goalName = report.wholeSet ? "the whole set" : "the base set";
 		head.createDiv({
 			cls: "mtg-missing-count",
-			text: `${report.owned} of ${report.goal} cards of ${goalName} in this list · ${report.missing.length} missing`,
+			text: `${formatCount(report.owned)} of ${formatCount(report.goal)} cards of ${goalName} in this list · ${formatCount(report.missing.length)} missing`,
 		});
 		// A set can have no base size yet (the sizes could not be read): say that the whole set is counted for that reason.
 		if (!this.plugin.setSizes) {
 			head.createDiv({ cls: "mtg-missing-note", text: "The set sizes could not be loaded, so every card of the set is counted." });
 		}
 		if (report.missing.length > 0) {
-			const unpriced = report.unpriced > 0 ? ` · ${report.unpriced} without a price` : "";
+			const unpriced = report.unpriced > 0 ? ` · ${formatCount(report.unpriced)} without a price` : "";
 			const cost = head.createDiv({
 				cls: "mtg-missing-cost",
 				text: `Cost to complete: ${formatMoney(report.cost, currency)}${unpriced}`,
@@ -374,7 +375,7 @@ export class MissingCardsModal extends Modal {
 			this.app,
 			this.plugin,
 			summaries,
-			single ? cards[0].name : `${cards.length} missing cards`,
+			single ? cards[0].name : `${formatCount(cards.length)} missing cards`,
 			"wantlist",
 			(wantlistId) => this.send(cards, wantlistId),
 			!single
@@ -387,8 +388,8 @@ export class MissingCardsModal extends Modal {
 		if (cards.length === 1) {
 			new Notice(added ? `Added "${cards[0].name}" to ${name}.` : `"${cards[0].name}" is already on ${name}.`);
 		} else {
-			const already = alreadyThere > 0 ? ` ${alreadyThere} already there.` : "";
-			new Notice(`Added ${added} card${added === 1 ? "" : "s"} to ${name}.${already}`);
+			const already = alreadyThere > 0 ? ` ${formatCount(alreadyThere)} already there.` : "";
+			new Notice(`Added ${formatCount(added)} card${added === 1 ? "" : "s"} to ${name}.${already}`);
 		}
 		if (this.isShown) this.draw();
 	}

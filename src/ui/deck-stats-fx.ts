@@ -1,6 +1,7 @@
 import { ColorSlice, ManaCurveBucket, TypeSlice } from "../core/deck-stats";
 import { donutSlice, pathData, type DonutShape } from "../core/donut";
 import { setSvgMarkup } from "./svg-markup";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /* My Decks "Stats" view (2026-09-02) — 3 hand-drawn charts, no charting */
@@ -51,7 +52,7 @@ export function renderManaCurveChart(container: HTMLElement, buckets: ManaCurveB
 			const y = baseline - h;
 			const countLabel =
 				b.count > 0
-					? `<text x="${x + barWidth / 2}" y="${y - 5}" text-anchor="middle" class="mtg-deck-stats-bar-count">${b.count}</text>`
+					? `<text x="${x + barWidth / 2}" y="${y - 5}" text-anchor="middle" class="mtg-deck-stats-bar-count">${formatCount(b.count)}</text>`
 					: "";
 			return `<rect x="${x}" y="${y}" width="${barWidth}" height="${h}" rx="3" class="mtg-deck-stats-bar" />${countLabel}<text x="${x + barWidth / 2}" y="${CURVE_HEIGHT - 6}" text-anchor="middle" class="mtg-deck-stats-bar-label">${b.label}</text>`;
 		})
@@ -134,7 +135,7 @@ export function renderColorPieChart(container: HTMLElement, slices: ColorSlice[]
 		legend.createDiv({ cls: "mtg-deck-stats-empty", text: emptyText });
 		return;
 	}
-	const formatAmount = options.formatAmount ?? ((amount: number) => String(amount));
+	const formatAmount = options.formatAmount ?? formatCount;
 	let counted = 0;
 	const paths = slices
 		.filter((s) => s.count > 0)
@@ -191,6 +192,6 @@ export function renderTypeBarChart(container: HTMLElement, slices: TypeSlice[]) 
 		const track = row.createDiv({ cls: "mtg-deck-stats-typebar-track" });
 		const fill = track.createDiv({ cls: "mtg-deck-stats-typebar-fill" });
 		fill.style.width = `${Math.max((s.count / maxCount) * 100, 2)}%`;
-		row.createDiv({ cls: "mtg-deck-stats-typebar-count", text: String(s.count) });
+		row.createDiv({ cls: "mtg-deck-stats-typebar-count", text: formatCount(s.count) });
 	});
 }

@@ -24,11 +24,27 @@ Everything is stored in your own files, on your own devices. There is no account
 - **Price trend**: next to the total of every list and deck, on its tile and inside it, how much its cards have risen or
   fallen over 7 days (green, red, or blue when they moved by less than half a percent). It compares the cards it holds now at
   both dates, so adding or removing a card is not counted as a rise or a fall.
+- **Price alerts**: the bell in a card's window sets a target price (*Alert me at*), on a card you own or on a card of a
+  wantlist, and is filled while a target is set. When the price gets there (it rose for your card, it dropped for the
+  wanted one) a notice tells you, on each device, and *Home* lists the card for as long as the price stays there. The same
+  target tells you again only if the price has first moved back by 10 % from it and then returns. *Show all* in that
+  *Price alerts* block lists every alert (reached, still waiting, or set on a card you no longer have), and each of them
+  can be removed there.
+  Change a card's printing or finish and its alert goes with it, unless another copy keeps the old one or the new one has
+  its own alert already. Marking a wanted card as acquired removes its alert once no wantlist asks for it.
+  One target for every copy of the same printing and finish. Prices are looked at after each price refresh and when Obsidian starts: with the automatic
+  refresh set to *Off*, or while Obsidian is closed, nothing can reach you.
+  A list or wantlist can have a target on its total too, in its settings: *worth at least* for a list, *costs at most* for
+  a wantlist. That one tells you only after a price refresh in which prices took the total there, so adding or removing
+  cards never does. Its line on *Home* is shown on the list's picture, the one of its tile, and so is its notice when it is
+  the only target to tell.
 - **My Wantlists**: the cards you are looking for, with a *Mark as acquired* action that moves a card into your collection.
 - **Card details** for every card: its text, a price history chart, the formats it is legal in, prices from several
   stores, and the other lists and decks that hold a copy.
-- **Search** that understands what you type (colours, rarities, types, sets, artists, `legal:modern`, `border:showcase`,
-  `oracle:"draw a card"`, `#235`…). The *Add cards* window searches all of Scryfall; each list has the same search over what it holds.
+- **Search** that understands what you type (colours, rarities, types and subtypes such as `t:dragon`, sets, artists,
+  `legal:modern`, `border:showcase`, `oracle:"draw a card"`, `#235`…). The *Add cards* window searches all of Scryfall, also by a
+  commander's colour identity (`id:ug`: what a blue-green commander may play), and says how many different cards and printings it
+  found; each list has the same search over what it holds, except the colour identity.
 - **Cards in any language**: search a card by its name in any language Scryfall has ("Blâme de pierre", "闪电击"); the copy is
   added in that language and priced as the English printing. Two optional settings show the name and the picture printed on
   your copy; searching finds both names.
@@ -60,11 +76,14 @@ repository: `gh attestation verify <file> --repo Louis1190/obsidian-mtg-collecti
 ## Getting started
 
 1. Click the **layers** icon in the ribbon, or run the command **Open MTG collection view**.
-2. In *My Collection*, create a list and use **+ Add cards**: search, then add. Or import a CSV / decklist from the `…` menu of a list. To create several lists at once from one CSV file, use **+ New list → Import a CSV file…**.
+2. In *My Collection*, create a list and use **+ Add cards**: search, then add. Or import a CSV / decklist from the `…` menu of a list. To fill new lists from a CSV file, use **+ New list → Import a CSV file…**: type a name first to put every card in one list, or leave it empty to create the lists the file names. It never changes a list you have, and numbers a name you already use, as in “Burn (2)”.
 3. Open any card to set its finish, condition, language, grading, and to see its prices.
 
 CSV import reads a header row; it recognises `Quantity`, `Name`, `Set code`, `Collector number`, `Finish`, `Condition`,
 `Language`, `Scryfall ID`, the grading columns and `Custom price`, so the plugin's own CSV export can be imported back.
+The export names the exact printing of each card (`ScryfallId`, its last column), so a row imported back is not searched for.
+A deck's export also says each card's board, the function you set by hand (the commander is one) and whether you own it
+(`Board`, `Function`, `Owned`), and importing the file into a deck keeps them.
 A language or a condition can be written as a code (`fr`, `NM`) or as its English name (`French`, `Near Mint`), which is how
 other collection apps export them; one the plugin has no entry for is left empty. A custom price that is only
 a dash is read as no price. A `List name` column (what other collection apps write) or a `List` column (the plugin's own export) says which list each card goes to when the file is imported from **+ New list**; a card with no list name goes to a list named after its set, and imported from one list's `…` menu everything goes into that list. A `Creation date` or `Date added` column written as `2026-05-27` or `2026-05-27T23:59:57` becomes the date the card was added (not for a card already in the list). Cards that Scryfall cannot resolve are reported, not silently dropped.
@@ -123,7 +142,8 @@ and the number cannot always be read: check the edition before you add it. Remov
 | Showing one currency everywhere | [frankfurter.dev](https://frankfurter.dev) USD/EUR rate |
 
 The price saved with each of your cards (it feeds the values you see) comes from Scryfall and refreshes on its own at the
-interval you choose (*Settings → Price*, every 24 hours by default). The store columns of a card are fetched when you
+interval you choose (*Settings → Price*, every 24 hours by default). Each of your devices fetches these prices itself:
+synchronising your collection does not carry them over. The store columns of a card are fetched when you
 open the card. Prices are indications taken from third parties, not offers to buy or sell, and can be out of date.
 
 Card Kingdom and Mana Pool publish their whole catalogue as one file (65 MB and 49 MB once unpacked). A computer reads it whole. On a
@@ -146,7 +166,9 @@ impossible values; the column then shows a dash.
 - **Backups**: *Settings → Backup* exports a complete JSON snapshot, and can write one automatically into a vault folder
   (`MTG Backups` by default, the last 7 kept; the automatic ones are written compact, on a single line, to save space, while the exported file stays indented and readable). To restore, *Choose a saved backup* lists the backups of that folder (the
   same on every device), and *Load backup file* takes a backup from anywhere else. You always see what a backup contains
-  before anything is replaced.
+  before anything is replaced. With synchronization on, what you restore is sent to your other devices like any other
+  change; each device keeps its own settings (display, data folder, GitHub connection). Each device writes an automatic
+  backup when the folder it sees holds none recent enough, so a device whose vault is not synchronized keeps its own.
 - Small caches (set icons, rules text, format legalities, set lists) are stored in the plugin's folder and can be deleted at any time. So are the files of the 7-day trend (about 1.5 MB at most: the list of card identifiers and one day of prices per currency shown, each replaced in place).
 
 ## Network use and privacy
@@ -156,7 +178,7 @@ and it never sends your collection anywhere except to the GitHub repository you 
 
 | Service | What for | When |
 | --- | --- | --- |
-| `api.scryfall.com`, and the images served by `*.scryfall.io` | Card search, card data, prices, format legalities, set and mana symbols, card images, and, when you scan a card, a search for the card it was recognised as, plus the small pictures of a few candidate printings | When you search, open or import cards (a name typed in another language that finds nothing is searched again in every language, and the English printing of each match is looked up to give its price); in the background, for each card you mark as being in another language, the name printed on it (one small request per card, then kept on your device; the same answer also says where the picture printed in that language is, used only if you choose to show printed pictures); in the background to keep the prices and legalities of your cards up to date; for a list linked to a set, the list of every card of that set (one search of a few pages) when you open its missing cards, and in the background for a list that counts the variants (ticked by default when you choose a set for a list), or once a month for a set already read; and, while a card's detail window is open, for the few cards just before and after the one shown (their text, artwork and images, so they appear at once when you move to them); and when you scan a card (card recognition can be turned off in the settings) |
+| `api.scryfall.com`, and the images served by `*.scryfall.io` | Card search, card data, prices, format legalities, set and mana symbols, card images, and, when you scan a card, a search for the card it was recognised as, plus the small pictures of a few candidate printings | When you search, open or import cards (a name typed in another language that finds nothing is searched again in every language, and the English printing of each match is looked up to give its price); in the background, for each card you mark as being in another language, the name printed on it (one small request per card, then kept on your device; the same answer also says where the picture printed in that language is, used only if you choose to show printed pictures); in the background to keep the prices and legalities of your cards up to date; in the background, once for each double-faced card saved by an earlier version without its color or mana cost, to fill them in; for a list linked to a set, the list of every card of that set (one search of a few pages) when you open its missing cards, and in the background for a list that counts the variants (ticked by default when you choose a set for a list), or once a month for a set already read; and, while a card's detail window is open, for the few cards just before and after the one shown (their text, artwork and images, so they appear at once when you move to them); and when you scan a card (card recognition can be turned off in the settings); and on *Home*, when you show all your price alerts, the name and picture of a card that has an alert and that you no longer have |
 | `api.cardkingdom.com` | Card Kingdom prices | The first time a card is opened in a session (read as a stream on a phone or tablet, to spare its memory) |
 | `manapool.com` | Mana Pool prices (its whole price list) | The first time a card is opened in a session, **computers only** |
 | `louis1190.github.io` | Price history and the Cardmarket price: one small file per card, named after the first three characters of its Scryfall id (1 of 4,096 files, ~10-40 KB, shared by about 27 cards). Nothing about you or your collection is in the request. A tiny file next to them, `site.json`, is read first (about once per session) and says where the price files are: normally right there, but it can name another `https` address if the files ever have to move, and the plugin then asks that address instead. The last address that worked is kept on your device. The same site also serves the market movers of Home: twelve small lists (about 8 KB each; one per period and vendor choice), the same for everyone, and, **on a phone or tablet only**, the Mana Pool price: a second set of small files with the same names (1 of 4,096, about 1-6 KB). For the 7-day trend of lists and decks, a tiny file, `summary.json`, names the day's summary files and says where they are (normally in GitHub's releases, see below; it can name another `https` address), how often to fetch them, or to stop; it is read only once a screen that shows the trend has been opened: the first time after Obsidian starts, then about every six hours while such screens are used (after a read that failed, again ten minutes later at the earliest). **Only if you link a list to a set** (from the moment you choose the set), `sets.json` (one file of about 20 KB, 5 KB compressed, the same for everyone: the number of cards of every set, taken from MTGJSON) is read to show how much of the set the list holds; a copy is kept in the plugin's folder and read again after a day. For card recognition, **only when you first tap the photo button** (nothing is requested before): `mtg-card-fingerprints/fp/` holds the artwork index, one small `index.json` and 9 files of about 1.3 MB (10.6 MB in all), downloaded once and kept in the plugin's folder. Nothing about you, your collection or your photos is in the request. If these files ever move to another address, `index.json` names it and the plugin asks there instead (it keeps that address in this device's own storage); this table will then name the new host. | When a card is opened (and, in the background, for the few cards next to it in the detail window), and when Home shows its market trends |
@@ -198,7 +220,7 @@ started by an action of yours:
 
 - **Clipboard.** The plugin only ever *writes* to it, when you click *Copy to clipboard* (or *Copy list* after an import).
   It never reads what you copied elsewhere.
-- **Device storage.** A few per-device preferences (the view mode of each section, the last export folder…, only if the card index files ever move to another address, the address the plugin learned, and, for the 7-day trend, what its settings file last said and the day's count of downloads) are kept in
+- **Device storage.** A few per-device preferences (the view mode of each section, the last export folder…, only if the card index files ever move to another address, the address the plugin learned, for the 7-day trend, what its settings file last said and the day's count of downloads, which price alerts this device has already told you about, and when it last refreshed its prices) are kept in
   Obsidian's per-device local storage (its own `saveLocalStorage`, never the browser's directly), never in `data.json`, so they are neither synced nor backed up. If you turn GitHub storage on, its
   access token goes to Obsidian's secret storage when your version has one, otherwise to the same device storage.
 

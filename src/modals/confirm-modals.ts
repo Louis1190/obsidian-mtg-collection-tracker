@@ -1,6 +1,7 @@
 import { Modal, App } from "obsidian";
 import { BackupSummary } from "../core/data-model";
 import { applyModalOpenAnimation, addModalCloseButton, closeModalAnimated } from "../ui/modal-animation";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /*  Restore backup confirmation modal                                        */
@@ -31,11 +32,11 @@ export class RestoreBackupConfirmModal extends Modal {
 			: "";
 		contentEl.createEl("p", {
 			cls: "mtg-status",
-			text: `This backup${dateText} contains ${this.summary.cards} card(s) across ${this.summary.lists} list(s), ${this.summary.decks} deck(s), and ${this.summary.wantlistItems} wantlist item(s) across ${this.summary.wantlists} wantlist(s).`,
+			text: `This backup${dateText} contains ${formatCount(this.summary.cards)} card(s) across ${formatCount(this.summary.lists)} list(s), ${formatCount(this.summary.decks)} deck(s), and ${formatCount(this.summary.wantlistItems)} wantlist item(s) across ${formatCount(this.summary.wantlists)} wantlist(s).`,
 		});
 		contentEl.createEl("p", {
 			cls: "mtg-add-all-warning",
-			text: "Restoring will completely replace your current collection, decks, wantlists, and settings with what's in this file. This cannot be undone — make sure this is really what you want before continuing.",
+			text: "Restoring will completely replace your current collection, decks, wantlists, and settings with what's in this file, on your synchronized devices too. This cannot be undone — make sure this is really what you want before continuing.",
 		});
 
 		const actions = contentEl.createDiv({ cls: "mtg-card-detail-actions" });
@@ -98,7 +99,7 @@ export class ClearAllDataConfirmModal extends Modal {
 		contentEl.createEl("h2", { text: "Clear all your data?" });
 		contentEl.createEl("p", {
 			cls: "mtg-status",
-			text: `This will permanently delete ${this.cardCount} card(s) across ${this.listCount} list(s), ${this.deckCount} deck(s), and ${this.wantlistItemCount} wantlist item(s) across ${this.wantlistCount} wantlist(s), and the recorded history of your collection's value.`,
+			text: `This will permanently delete ${formatCount(this.cardCount)} card(s) across ${formatCount(this.listCount)} list(s), ${formatCount(this.deckCount)} deck(s), ${formatCount(this.wantlistItemCount)} wantlist item(s) across ${formatCount(this.wantlistCount)} wantlist(s), the recorded history of your collection's value, and your price alerts.`,
 		});
 		contentEl.createEl("p", {
 			cls: "mtg-add-all-warning",

@@ -5,8 +5,14 @@ import {
 	parseConditionValue,
 	parseCustomPriceValue,
 	parseDateAddedValue,
+	parseDeckBoardValue,
+	parseDeckFunctionValue,
+	parseOwnedValue,
 	GradingCompany,
 	GRADING_COMPANY_OPTIONS,
+	copyMarkKey,
+	NO_COPY_MARK,
+	parseScryfallIdValue,
 } from "../core/card-model";
 import {
 	searchScryfall,
@@ -19,6 +25,7 @@ import {
 } from "../api/scryfall";
 import {
 	genId,
+	CollectionList,
 	SavedSearchFilter,
 	DeckCardCategory,
 	getDeckCardCategory,
@@ -26,6 +33,8 @@ import {
 } from "../core/data-model";
 import { parseDecklistText, ParsedDecklistLine } from "../core/decklist-import";
 import type MTGCollectionPlugin from "../plugin";
+import { formatCount } from "../core/number-format";
+import { cardColors, cardManaCost } from "../core/card-faces";
 
 /* -------------------------------------------------------------------------- */
 /*  CSV + decklist import (Collection/Wantlist/Deck), saved search filters.
@@ -53,7 +62,7 @@ export async function importDecklistToDeck(this: MTGCollectionPlugin,
 		return { added: 0, unresolved: unparsedLines };
 	}
 
-	onProgress(`Parsed ${lines.length} card(s)…`);
+	onProgress(`Parsed ${formatCount(lines.length)} card(s)…`);
 
 	interface ResolvedLine {
 		line: ParsedDecklistLine;
@@ -62,7 +71,7 @@ export async function importDecklistToDeck(this: MTGCollectionPlugin,
 	const resolvedLines: ResolvedLine[] = [];
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
-		onProgress(`Resolving ${line.name} (${i + 1}/${lines.length})…`);
+		onProgress(`Resolving ${line.name} (${formatCount(i + 1)}/${formatCount(lines.length)})…`);
 		let scryfallId: string | undefined;
 		for (let attempt = 0; attempt < 2; attempt++) {
 			try {
@@ -127,12 +136,12 @@ export async function importDecklistToDeck(this: MTGCollectionPlugin,
 				collectorNumber: scry.collector_number,
 				imageUrl: getImageUrl(scry),
 				artCropUrl: getArtCropUrl(scry),
-				manaCost: scry.mana_cost ?? "",
+				manaCost: cardManaCost(scry) ?? "",
 				manaValue: scry.cmc ?? 0,
 				typeLine: scry.type_line,
 				rarity: scry.rarity,
 				artist: scry.artist ?? "",
-				colors: scry.colors ?? [],
+				colors: cardColors(scry),
 				keywords: scry.keywords ?? [],
 				count: line.quantity,
 				dateAdded: now,
@@ -163,17 +172,17 @@ export async function importDecklistToDeck(this: MTGCollectionPlugin,
 }
 
 // CSV import for ONE SINGLE deck (DeckSettingsModal, "Import" → "Import CSV", harmonized with
-// ListSettingsModal) — until now a deck had no CSV import path (see "Data model notes" in CLAUDE.md,
-// "deck CSV remains export-only"), only the decklist import above existed. Same mechanism as importCsv
-// further down (Scryfall resolution of the lines without Scryfall Id, a single retry after a short
-// pause, a single grouped fetchScryfallCollection), same column header as buildDeckCsvString (view.ts)
-// — but finds an existing row by scryfallId + category (same identity key as
+// ListSettingsModal). Same mechanism as importCsv further down (Scryfall resolution of the lines without
+// Scryfall Id, a single retry after a short pause, a single grouped fetchScryfallCollection), same column
+// names as buildDeckCsvString (view/deck-render.ts)
+// — but finds an existing row by scryfallId + board + Commander or not (same identity key as
 // mergeDeckDuplicates/changeDeckCardPrinting, deck-mutations.ts, and the decklist import above, same
-// file), not by listId+finish+language+condition like importCsv. No "Category"/board column in this
-// CSV format — each imported row becomes a mainboard entry (same fallback as any card added outside a
-// decklist import, see DeckCardCategory). The "row already present" branch does NOT touch
-// finish/language/condition of an existing entry — same convention already established for importCsv
-// (a merge only refreshes the Scryfall-sourced fields + count, never those three).
+// file), not by listId+finish+language+condition like importCsv. The Board, Function and Owned columns
+// are the export's; without them a row is a mainboard card, its function automatic, owned. A file with no
+// Function column says nothing of the Commander, so its row merges into whichever row of that board holds
+// the card. The "row already present" branch does NOT touch finish/language/condition/function/owned of
+// an existing entry — same convention as importCsv (a merge only refreshes the Scryfall-sourced fields +
+// count).
 
 export async function importDeckCsv(this: MTGCollectionPlugin, 
 	deckId: string,
@@ -212,6 +221,9 @@ export async function importDeckCsv(this: MTGCollectionPlugin,
 	const gradingLabelIdx = idx(["grading label", "gradinglabel"]);
 	const customPriceIdx = idx(["custom price", "customprice"]);
 	const dateAddedIdx = idx(["creation date", "date added", "dateadded"]);
+	const boardIdx = idx(["board"]);
+	const functionIdx = idx(["function"]);
+	const ownedIdx = idx(["owned"]);
 
 	if (nameIdx === -1) {
 		throw new Error(
@@ -237,6 +249,9 @@ export async function importDeckCsv(this: MTGCollectionPlugin,
 		gradingLabel?: string;
 		customPrice?: string;
 		dateAdded?: number;
+		board: DeckCardCategory;
+		functionOverride?: string;
+		owned?: boolean;
 	}
 
 	const pending: PendingDeckRow[] = [];
@@ -258,7 +273,7 @@ export async function importDeckCsv(this: MTGCollectionPlugin,
 		const gradingLabel = gradingLabelIdx !== -1 ? row[gradingLabelIdx]?.trim() : "";
 		const customPrice = parseCustomPriceValue(cell(row, customPriceIdx));
 		pending.push({
-			scryfallId: scryfallIdIdx !== -1 ? row[scryfallIdIdx]?.trim() : undefined,
+			scryfallId: parseScryfallIdValue(cell(row, scryfallIdIdx)),
 			name,
 			setCode: cell(row, setCodeIdx),
 			setName: cell(row, setNameIdx),
@@ -275,15 +290,18 @@ export async function importDeckCsv(this: MTGCollectionPlugin,
 			gradingLabel,
 			customPrice,
 			dateAdded: parseDateAddedValue(cell(row, dateAddedIdx), Date.now()),
+			board: parseDeckBoardValue(cell(row, boardIdx)) ?? "mainboard",
+			functionOverride: parseDeckFunctionValue(cell(row, functionIdx)),
+			owned: parseOwnedValue(cell(row, ownedIdx)),
 		});
 	}
 
-	onProgress(`Parsed ${pending.length} rows…`);
+	onProgress(`Parsed ${formatCount(pending.length)} rows…`);
 
 	const toResolve = pending.filter((r) => !r.scryfallId);
 	for (let i = 0; i < toResolve.length; i++) {
 		const row = toResolve[i];
-		onProgress(`Resolving ${row.name} (${i + 1}/${toResolve.length})…`);
+		onProgress(`Resolving ${row.name} (${formatCount(i + 1)}/${formatCount(toResolve.length)})…`);
 		for (let attempt = 0; attempt < 2; attempt++) {
 			try {
 				const { cards: results } = await searchScryfall(row.name, row.setCode, row.number);
@@ -309,7 +327,10 @@ export async function importDeckCsv(this: MTGCollectionPlugin,
 		const id = row.scryfallId!;
 		const scry = enrichMap.get(id);
 		const existing = deck.cards.find(
-			(c) => c.scryfallId === id && getDeckCardCategory(c) === "mainboard"
+			(c) =>
+				c.scryfallId === id &&
+				getDeckCardCategory(c) === row.board &&
+				(functionIdx === -1 || isDeckCommander(c) === (row.functionOverride === "Commander"))
 		);
 		if (existing) {
 			existing.count += row.qty;
@@ -338,12 +359,12 @@ export async function importDeckCsv(this: MTGCollectionPlugin,
 				collectorNumber: scry?.collector_number ?? row.number,
 				imageUrl: scry ? getImageUrl(scry) : "",
 				artCropUrl: scry ? getArtCropUrl(scry) : "",
-				manaCost: scry?.mana_cost ?? row.manaCost,
+				manaCost: (scry && cardManaCost(scry)) ?? row.manaCost,
 				manaValue: scry?.cmc ?? 0,
 				typeLine: scry?.type_line ?? row.typeLine,
 				rarity: scry?.rarity ?? row.rarity,
 				artist: scry?.artist ?? "",
-				colors: scry?.colors ?? [],
+				colors: scry ? cardColors(scry) : [],
 				keywords: scry?.keywords ?? [],
 				count: row.qty,
 				dateAdded: row.dateAdded ?? now,
@@ -365,6 +386,10 @@ export async function importDeckCsv(this: MTGCollectionPlugin,
 				gradingGrade: row.gradingGrade,
 				gradingLabel: row.gradingLabel,
 				customPrice: row.customPrice,
+				// As the plugin stores them: mainboard and owned are what an absent field means.
+				category: row.board === "mainboard" ? undefined : row.board,
+				deckFunctionOverride: row.functionOverride,
+				owned: row.owned === false ? false : undefined,
 			});
 			added++;
 		}
@@ -400,7 +425,7 @@ export async function importDecklistToList(this: MTGCollectionPlugin,
 		return { added: 0, updated: 0, unresolved: unparsedLines };
 	}
 
-	onProgress(`Parsed ${lines.length} card(s)…`);
+	onProgress(`Parsed ${formatCount(lines.length)} card(s)…`);
 
 	interface ResolvedLine {
 		line: ParsedDecklistLine;
@@ -409,7 +434,7 @@ export async function importDecklistToList(this: MTGCollectionPlugin,
 	const resolvedLines: ResolvedLine[] = [];
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
-		onProgress(`Resolving ${line.name} (${i + 1}/${lines.length})…`);
+		onProgress(`Resolving ${line.name} (${formatCount(i + 1)}/${formatCount(lines.length)})…`);
 		let scryfallId: string | undefined;
 		// A single retry after a short pause on a network/HTTP failure — same
 		// reasoning as importDecklistToDeck above.
@@ -449,7 +474,8 @@ export async function importDecklistToList(this: MTGCollectionPlugin,
 				c.listId === listId &&
 				c.finish === "regular" &&
 				c.language === "" &&
-				c.condition === ""
+				c.condition === "" &&
+				copyMarkKey(c) === NO_COPY_MARK
 		);
 		if (existing) {
 			existing.count += line.quantity;
@@ -474,11 +500,11 @@ export async function importDecklistToList(this: MTGCollectionPlugin,
 				setName: scry.set_name,
 				collectorNumber: scry.collector_number,
 				rarity: scry.rarity,
-				manaCost: scry.mana_cost ?? "",
+				manaCost: cardManaCost(scry) ?? "",
 				manaValue: scry.cmc ?? 0,
 				typeLine: scry.type_line,
 				artist: scry.artist ?? "",
-				colors: scry.colors ?? [],
+				colors: cardColors(scry),
 				keywords: scry.keywords ?? [],
 				releasedAt: scry.released_at ?? "",
 				imageUrl: getImageUrl(scry),
@@ -533,7 +559,7 @@ export async function importDecklistToWantlist(this: MTGCollectionPlugin,
 		return { added: 0, updated: 0, unresolved: unparsedLines };
 	}
 
-	onProgress(`Parsed ${lines.length} card(s)…`);
+	onProgress(`Parsed ${formatCount(lines.length)} card(s)…`);
 
 	interface ResolvedLine {
 		line: ParsedDecklistLine;
@@ -542,7 +568,7 @@ export async function importDecklistToWantlist(this: MTGCollectionPlugin,
 	const resolvedLines: ResolvedLine[] = [];
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
-		onProgress(`Resolving ${line.name} (${i + 1}/${lines.length})…`);
+		onProgress(`Resolving ${line.name} (${formatCount(i + 1)}/${formatCount(lines.length)})…`);
 		let scryfallId: string | undefined;
 		// A single retry after a short pause on a network/HTTP failure — same
 		// reasoning as importDecklistToList above.
@@ -602,11 +628,11 @@ export async function importDecklistToWantlist(this: MTGCollectionPlugin,
 				setName: scry.set_name,
 				collectorNumber: scry.collector_number,
 				rarity: scry.rarity,
-				manaCost: scry.mana_cost ?? "",
+				manaCost: cardManaCost(scry) ?? "",
 				manaValue: scry.cmc ?? 0,
 				typeLine: scry.type_line,
 				artist: scry.artist ?? "",
-				colors: scry.colors ?? [],
+				colors: cardColors(scry),
 				keywords: scry.keywords ?? [],
 				releasedAt: scry.released_at ?? "",
 				imageUrl: getImageUrl(scry),
@@ -640,7 +666,9 @@ export async function importDecklistToWantlist(this: MTGCollectionPlugin,
 export async function importCsv(this: MTGCollectionPlugin, 
 	text: string,
 	onProgress: (msg: string) => void,
-	targetListId?: string
+	targetListId?: string,
+	// The one list the "New list" window describes, when a name was typed there: every row goes into it.
+	newList?: Pick<CollectionList, "name" | "linkedSet">
 ): Promise<{ added: number; updated: number; skipped: number; lists?: number }> {
 	const rows = parseCsv(text);
 	if (rows.length < 2) throw new Error("Empty or invalid CSV file.");
@@ -727,7 +755,7 @@ export async function importCsv(this: MTGCollectionPlugin,
 		const customPrice = parseCustomPriceValue(cell(row, customPriceIdx));
 		pending.push({
 			scryfallId:
-				scryfallIdIdx !== -1 ? row[scryfallIdIdx]?.trim() : undefined,
+				parseScryfallIdValue(cell(row, scryfallIdIdx)),
 			name,
 			setCode: cell(row, setCodeIdx),
 			setName: cell(row, setNameIdx),
@@ -752,7 +780,7 @@ export async function importCsv(this: MTGCollectionPlugin,
 		});
 	}
 
-	onProgress(`Parsed ${pending.length} rows…`);
+	onProgress(`Parsed ${formatCount(pending.length)} rows…`);
 
 	// Lines without a Scryfall Id (generic CSV format) are resolved one by one
 	// via the classic search, with a small pause to stay reasonable toward the
@@ -760,7 +788,7 @@ export async function importCsv(this: MTGCollectionPlugin,
 	const toResolve = pending.filter((r) => !r.scryfallId);
 	for (let i = 0; i < toResolve.length; i++) {
 		const row = toResolve[i];
-		onProgress(`Resolving ${row.name} (${i + 1}/${toResolve.length})…`);
+		onProgress(`Resolving ${row.name} (${formatCount(i + 1)}/${formatCount(toResolve.length)})…`);
 		// A single retry after a short pause on a NETWORK/HTTP failure — same
 		// fix/reasoning as importDecklistToDeck further down (see its own comment
 		// for the real bug that motivated it, on a decklist import, but exactly
@@ -788,25 +816,34 @@ export async function importCsv(this: MTGCollectionPlugin,
 
 	let added = 0;
 	let updated = 0;
-	const touchedListIds = new Set<string>();
+	// The lists this import makes, by the name asked for: rows of one name share one list.
+	const newListIds = new Map<string, string>();
+	const newListId = (name: string) => {
+		let listId = newListIds.get(name);
+		if (!listId) {
+			listId = this.createListWithFreeName(name, newList?.linkedSet).id;
+			newListIds.set(name, listId);
+		}
+		return listId;
+	};
 
 	resolved.forEach((row) => {
 		const id = row.scryfallId!;
 		const scry = enrichMap.get(id);
 		const setName = scry?.set_name ?? row.setName ?? row.setCode ?? "Imported";
-		// Without a target list (the import started from the lists' gallery) every row goes to the list its file names
-		// ("List Name" of other apps, "List" of this plugin's own export), created when it does not exist yet; a row with no
-		// list name, or a file with no such column, goes to a list named after the card's set. With a target list the
-		// file's list names are ignored: the person chose where everything goes.
-		const listId = targetListId ?? this.getOrCreateListByName(row.listName || setName).id;
-		touchedListIds.add(listId);
+		// Without a target list (the import started from "+ New list") a row only ever goes to a NEW list: the one asked for
+		// in that window, else one named as the file says ("List Name" of other apps, "List" of this plugin's own export),
+		// else after the card's set. A list that is already there is never filled, even one of the same name: importing a
+		// list's own export there doubled its cards. With a target list the person chose where everything goes.
+		const listId = targetListId ?? newListId(newList?.name ?? (row.listName || setName));
 		const existing = this.settings.collection.find(
 			(c) =>
 				c.scryfallId === id &&
 				c.listId === listId &&
 				c.finish === row.finish &&
 				c.language === row.language &&
-				c.condition === row.condition
+				c.condition === row.condition &&
+				copyMarkKey(c) === copyMarkKey(row)
 		);
 		if (existing) {
 			existing.count += row.qty;
@@ -833,11 +870,11 @@ export async function importCsv(this: MTGCollectionPlugin,
 				setName,
 				collectorNumber: scry?.collector_number ?? row.number,
 				rarity: scry?.rarity ?? row.rarity,
-				manaCost: scry?.mana_cost ?? row.manaCost,
+				manaCost: (scry && cardManaCost(scry)) ?? row.manaCost,
 				manaValue: scry?.cmc ?? 0,
 				typeLine: scry?.type_line ?? row.typeLine,
 				artist: scry?.artist ?? "",
-				colors: scry?.colors ?? [],
+				colors: scry ? cardColors(scry) : [],
 				keywords: scry?.keywords ?? [],
 				releasedAt: scry?.released_at ?? "",
 				imageUrl: scry ? getImageUrl(scry) : "",
@@ -871,7 +908,7 @@ export async function importCsv(this: MTGCollectionPlugin,
 
 	await this.saveSettings();
 	// How many lists the cards went to is only worth saying when the file chose them (no target list).
-	return { added, updated, skipped, ...(targetListId ? {} : { lists: touchedListIds.size }) };
+	return { added, updated, skipped, ...(targetListId ? {} : { lists: newListIds.size }) };
 }
 
 // Same logic as importCsv, without condition/language: a wantlist card
@@ -942,7 +979,7 @@ export async function importWantlistCsv(this: MTGCollectionPlugin,
 		const finishRaw = finishIdx !== -1 ? row[finishIdx] : legacyFoilIdx !== -1 ? row[legacyFoilIdx] : "";
 		pending.push({
 			scryfallId:
-				scryfallIdIdx !== -1 ? row[scryfallIdIdx]?.trim() : undefined,
+				parseScryfallIdValue(cell(row, scryfallIdIdx)),
 			name,
 			setCode: cell(row, setCodeIdx),
 			setName: cell(row, setNameIdx),
@@ -956,14 +993,14 @@ export async function importWantlistCsv(this: MTGCollectionPlugin,
 		});
 	}
 
-	onProgress(`Parsed ${pending.length} rows…`);
+	onProgress(`Parsed ${formatCount(pending.length)} rows…`);
 
 	// Same fix as importCsv above (a single retry after a short pause on a
 	// transient network/HTTP failure) — see its own comment.
 	const toResolve = pending.filter((r) => !r.scryfallId);
 	for (let i = 0; i < toResolve.length; i++) {
 		const row = toResolve[i];
-		onProgress(`Resolving ${row.name} (${i + 1}/${toResolve.length})…`);
+		onProgress(`Resolving ${row.name} (${formatCount(i + 1)}/${formatCount(toResolve.length)})…`);
 		for (let attempt = 0; attempt < 2; attempt++) {
 			try {
 				const { cards: results } = await searchScryfall(row.name, row.setCode, row.number);
@@ -1019,11 +1056,11 @@ export async function importWantlistCsv(this: MTGCollectionPlugin,
 				setName,
 				collectorNumber: scry?.collector_number ?? row.number,
 				rarity: scry?.rarity ?? row.rarity,
-				manaCost: scry?.mana_cost ?? row.manaCost,
+				manaCost: (scry && cardManaCost(scry)) ?? row.manaCost,
 				manaValue: scry?.cmc ?? 0,
 				typeLine: scry?.type_line ?? row.typeLine,
 				artist: scry?.artist ?? "",
-				colors: scry?.colors ?? [],
+				colors: scry ? cardColors(scry) : [],
 				keywords: scry?.keywords ?? [],
 				releasedAt: scry?.released_at ?? "",
 				imageUrl: scry ? getImageUrl(scry) : "",

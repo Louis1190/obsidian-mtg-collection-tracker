@@ -5,6 +5,7 @@ import { CardbaseDayChange, CardbaseFinish, CardbasePriceHistory, CardbasePriceP
 import { UsdEurRate, convertUsdEur } from "../api/frankfurter";
 import { CardTextFace } from "../api/scryfall";
 import { setSvgMarkup } from "./svg-markup";
+import { groupThousands } from "../core/number-format";
 import { usesFullScreenCardWindow } from "./card-window-layout";
 
 // Opens an external URL (clickable "Store Prices" columns: Card
@@ -1145,7 +1146,7 @@ export function renderDayChangeBadge(container: HTMLElement, change: CardbaseDay
 	container.addClass(change.direction === "up" ? "is-up" : "is-down");
 	container.createSpan({ cls: "mtg-store-price-col-change-arrow", text: change.direction === "up" ? "▲" : "▼" });
 	const sign = change.changePct > 0 ? "+" : "";
-	container.createSpan({ text: `${sign}${change.changePct.toFixed(1)}%` });
+	container.createSpan({ text: `${sign}${groupThousands(change.changePct.toFixed(1))}%` });
 }
 
 // Builds an icon for a single mana symbol ("W", "2", "T", "2/W"...), shared

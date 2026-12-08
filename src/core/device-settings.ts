@@ -13,6 +13,8 @@
     local storage (src/plugin/settings-sync.ts, loadDeviceLocalSettings /
     saveDeviceLocalSettings).
 
+    One entry is not a display choice: the date of this device's own price refresh (see below).
+
     Deliberately NOT part of it: the settings typed in the plugin's settings tab
     (accent color, currency, sidebar icon, thresholds, refresh/backup intervals,
     API key) — configuration, not navigation state. To move a key from one side to
@@ -54,6 +56,10 @@ export const DEVICE_LOCAL_KEYS: ReadonlySet<string> = new Set([
 	// Chrome de l'interface
 	"navCollapsed",
 	"hideObsidianMobileBars",
+	// Light, dark or Obsidian's own look for the plugin's views and windows: a phone may want dark where the computer is light.
+	"colorScheme",
+	// A named set of colours on top of it (Grimoire…): chosen per device for the same reason.
+	"colorTheme",
 	// Card recognition by photo (beta): turned on per device, see data-model.ts
 	"cardRecognitionEnabled",
 	// Bloc Market Trends de Home
@@ -69,6 +75,11 @@ export const DEVICE_LOCAL_KEYS: ReadonlySet<string> = new Set([
 	"githubApiBase",
 	// Where the data file is on this device.
 	"dataFolder",
+	// When this device last fetched prices. The merge keeps each device's own prices, so a shared date would make a device
+	// believe its prices are fresh because another one's are, and never refresh them.
+	"lastDevicePriceRefresh",
+	// When this device last wrote an automatic backup (see lastBackupHere, plugin/backup.ts).
+	"lastDeviceAutoBackup",
 ]);
 
 type Bag = Record<string, unknown>;

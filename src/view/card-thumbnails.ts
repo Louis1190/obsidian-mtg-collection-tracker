@@ -4,6 +4,7 @@ import { setIcon } from "obsidian";
 import { computeCardTileRadius } from "../ui/card-detail-fx";
 import type { MTGCollectionView } from "../view";
 import { setSvgMarkup } from "../ui/svg-markup";
+import { applyAppearance } from "../ui/color-scheme";
 
 /* ---------------------------------------------------------------------------- */
 /* Card thumbnails with set badge, hover preview, corner radius in Card mode. */
@@ -25,7 +26,10 @@ export function showCardNamePreview(this: MTGCollectionView, anchor: HTMLElement
 	// and adopts it there), and the viewport measured below is that window's, not the main one's.
 	const doc = anchor.ownerDocument;
 	const win = doc.defaultView ?? window;
-	if (this.cardNamePreviewEl.parentElement !== doc.body) doc.body.appendChild(this.cardNamePreviewEl);
+	if (this.cardNamePreviewEl.parentElement !== doc.body) {
+		doc.body.appendChild(this.cardNamePreviewEl);
+		applyAppearance(this.cardNamePreviewEl);
+	}
 	this.cardNamePreviewImgEl.src = imageUrl;
 	const r = anchor.getBoundingClientRect();
 	const margin = 12;

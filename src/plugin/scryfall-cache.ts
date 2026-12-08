@@ -3,6 +3,7 @@ import {
 	SCRYFALL_HEADERS,
 	sleep,
 	fetchScryfallCollection,
+	getImageUrl,
 	CardTextInfo,
 	buildCardTextInfo,
 	DoubleFacedImages,
@@ -19,6 +20,7 @@ import {
 	VIEW_TYPE_MTG_COLLECTION,
 } from "../core/data-model";
 import { MTGCollectionView } from "../view";
+import type { CardIdentity } from "../core/price-alerts";
 import type MTGCollectionPlugin from "../plugin";
 import { CARDMARKET_ID_CACHE_FILENAME } from "./cardbase-cache";
 import { PRINTED_IMAGES_CACHE_FILENAME, PRINTED_NAMES_CACHE_FILENAME } from "./printed-names";
@@ -944,3 +946,23 @@ export async function loadPersistedMapCache<T>(this: MTGCollectionPlugin,
 // exactly the shape we want to write (key -> value), no need for a {value,
 // timestamp} wrapper per entry as for the legalities, which have a TTL to
 // enforce.
+
+// The name and picture of printings no row holds any more (Home's list of price alerts), from Scryfall's grouped endpoint.
+// Kept for the session only: one entry per alert typed by hand whose card is gone. A card it does not bring back (offline,
+// or an unknown id) stays absent and is asked for again another time. Never throws.
+export async function getCardIdentities(this: MTGCollectionPlugin, scryfallIds: string[]): Promise<Map<string, CardIdentity>> {
+	const missing = Array.from(new Set(scryfallIds)).filter((id) => !this.cardIdentityCache.has(id));
+	if (missing.length > 0) {
+		const fetched = await fetchCollectionOrPartial(missing);
+		for (const [id, card] of fetched) {
+			this.cardIdentityCache.set(id, {
+				name: card.name,
+				setCode: card.set,
+				collectorNumber: card.collector_number,
+				rarity: card.rarity,
+				imageUrl: getImageUrl(card),
+			});
+		}
+	}
+	return this.cardIdentityCache;
+}

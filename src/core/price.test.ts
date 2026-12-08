@@ -8,10 +8,11 @@ import {
 	formatMoney,
 	formatSignedMoney,
 	formatScryfallPrice,
-	pickCoverImage,
-	resolveCoverImage,
-	pickDeckCoverImage,
-	resolveDeckCoverImage,
+	pickCover,
+	resolveCover,
+	findCoverCard,
+	pickDeckCover,
+	resolveDeckCover,
 	toDeckPricedCard,
 	displayedPriceOf,
 	groupByList,
@@ -250,13 +251,24 @@ describe("formatScryfallPrice", () => {
 	});
 });
 
-describe("pickCoverImage", () => {
+describe("thousands separators", () => {
+	it("are written by every money format, and never change the number read back", () => {
+		const card = makePricedCard({ priceUsd: "1234.50", count: 3 });
+		expect(formatCardPrice(card, "usd")).toBe("$1,234.50");
+		expect(getCardPriceNumber(card, "usd")).toBe(1234.5);
+		expect(formatMoney(202315.354, "eur")).toBe("€202,315.35");
+		expect(formatSignedMoney(-202315.35, "usd")).toBe("-$202,315.35");
+		expect(formatScryfallPrice({ prices: { eur: "1500.00" } } as ScryfallCard, "eur")).toBe("€1,500.00");
+	});
+});
+
+describe("pickCover", () => {
 	it("returns an empty string for an empty list", () => {
-		expect(pickCoverImage([], "usd")).toBe("");
+		expect(pickCover([], "usd").image).toBe("");
 	});
 
 	it("returns the single card's art crop for a one-card list", () => {
-		expect(pickCoverImage([makeCardEntry({ artCropUrl: "art.png" })], "usd")).toBe("art.png");
+		expect(pickCover([makeCardEntry({ artCropUrl: "art.png" })], "usd").image).toBe("art.png");
 	});
 
 	it("picks the most expensive card's art for 2+ cards", () => {
@@ -264,7 +276,7 @@ describe("pickCoverImage", () => {
 			makeCardEntry({ artCropUrl: "cheap.png", priceUsd: "1.00" }),
 			makeCardEntry({ artCropUrl: "expensive.png", priceUsd: "50.00" }),
 		];
-		expect(pickCoverImage(cards, "usd")).toBe("expensive.png");
+		expect(pickCover(cards, "usd").image).toBe("expensive.png");
 	});
 
 	// The cover is "the most expensive card" AS THE USER SEES IT: same function as the
@@ -275,8 +287,8 @@ describe("pickCoverImage", () => {
 			makeCardEntry({ artCropUrl: "usd-star.png", priceUsd: "50.00", priceEur: "1.00" }),
 			makeCardEntry({ artCropUrl: "eur-star.png", priceUsd: "2.00", priceEur: "30.00" }),
 		];
-		expect(pickCoverImage(cards, "usd")).toBe("usd-star.png");
-		expect(pickCoverImage(cards, "eur")).toBe("eur-star.png");
+		expect(pickCover(cards, "usd").image).toBe("usd-star.png");
+		expect(pickCover(cards, "eur").image).toBe("eur-star.png");
 	});
 
 	it("ranks a foiled copy by its foil price", () => {
@@ -284,7 +296,7 @@ describe("pickCoverImage", () => {
 			makeCardEntry({ artCropUrl: "plain.png", priceUsd: "10.00" }),
 			makeCardEntry({ artCropUrl: "foil.png", finish: "foiled", priceUsd: "5.00", priceUsdFoil: "40.00" }),
 		];
-		expect(pickCoverImage(cards, "usd")).toBe("foil.png");
+		expect(pickCover(cards, "usd").image).toBe("foil.png");
 	});
 
 	it("ranks a foil-only printing by its foil price, like the row displays it", () => {
@@ -298,7 +310,7 @@ describe("pickCoverImage", () => {
 				priceEurFoil: "3000.00",
 			}),
 		];
-		expect(pickCoverImage(cards, "eur")).toBe("foil-only.png");
+		expect(pickCover(cards, "eur").image).toBe("foil-only.png");
 	});
 
 	it("never picks a proxy, which has no value", () => {
@@ -306,7 +318,7 @@ describe("pickCoverImage", () => {
 			makeCardEntry({ artCropUrl: "real.png", priceUsd: "5.00" }),
 			makeCardEntry({ artCropUrl: "proxy.png", finish: "proxy", priceUsd: "100.00" }),
 		];
-		expect(pickCoverImage(cards, "usd")).toBe("real.png");
+		expect(pickCover(cards, "usd").image).toBe("real.png");
 	});
 
 	it("keeps the first card when several share the top price (or none has one)", () => {
@@ -314,12 +326,12 @@ describe("pickCoverImage", () => {
 			makeCardEntry({ artCropUrl: "first.png", priceUsd: "7.00" }),
 			makeCardEntry({ artCropUrl: "second.png", priceUsd: "7.00" }),
 		];
-		expect(pickCoverImage(tied, "usd")).toBe("first.png");
+		expect(pickCover(tied, "usd").image).toBe("first.png");
 		const unpriced = [
 			makeCardEntry({ artCropUrl: "first.png", priceUsd: "" }),
 			makeCardEntry({ artCropUrl: "second.png", priceUsd: "" }),
 		];
-		expect(pickCoverImage(unpriced, "usd")).toBe("first.png");
+		expect(pickCover(unpriced, "usd").image).toBe("first.png");
 	});
 
 	it("falls back to the full card image when the best card has no art crop", () => {
@@ -327,26 +339,91 @@ describe("pickCoverImage", () => {
 			makeCardEntry({ artCropUrl: "cheap.png", priceUsd: "1.00" }),
 			makeCardEntry({ artCropUrl: "", imageUrl: "pricey-full.png", priceUsd: "9.00" }),
 		];
-		expect(pickCoverImage(cards, "usd")).toBe("pricey-full.png");
+		expect(pickCover(cards, "usd").image).toBe("pricey-full.png");
 	});
 });
 
-describe("resolveCoverImage", () => {
+describe("resolveCover", () => {
 	const cards = [
 		makeCardEntry({ id: "a", artCropUrl: "cheap.png", priceUsd: "1.00" }),
 		makeCardEntry({ id: "b", artCropUrl: "expensive.png", priceUsd: "50.00" }),
 	];
 
-	it("falls back to pickCoverImage when no coverCardId is given", () => {
-		expect(resolveCoverImage(cards, "usd")).toBe("expensive.png");
+	it("falls back to pickCover when no coverCardId is given", () => {
+		expect(resolveCover(cards, "usd").image).toBe("expensive.png");
 	});
 
 	it("uses the manually chosen card's art when its id is found", () => {
-		expect(resolveCoverImage(cards, "usd", "a")).toBe("cheap.png");
+		expect(resolveCover(cards, "usd", "a").image).toBe("cheap.png");
 	});
 
 	it("falls back to the automatic pick when coverCardId no longer matches any card", () => {
-		expect(resolveCoverImage(cards, "usd", "gone")).toBe("expensive.png");
+		expect(resolveCover(cards, "usd", "gone").image).toBe("expensive.png");
+	});
+});
+
+// Once the chosen copy has left the list, another copy showing the same picture answers for the cover.
+describe("a cover whose chosen copy has left", () => {
+	const FILE = "https://cards.scryfall.io/art/front/a/b/ab1.webp";
+	const dear = makeCardEntry({ id: "dear", artCropUrl: "expensive.png", priceUsd: "50.00" });
+	const twin = makeCardEntry({ id: "twin", artCropUrl: `${FILE}?2`, priceUsd: "1.00", artist: "Ann" });
+
+	it("shows the copy with the same picture, whatever its version stamp", () => {
+		expect(resolveCover([dear, twin], "usd", "gone", FILE)).toEqual({ image: `${FILE}?2`, artist: "Ann" });
+		expect(findCoverCard([dear, twin], "gone", FILE)).toBe(twin);
+	});
+
+	it("knows a picture kept under Scryfall's former address", () => {
+		expect(findCoverCard([dear, twin], "gone", "https://cards.scryfall.io/art_crop/front/a/b/ab1.jpg")).toBe(twin);
+	});
+
+	it("prefers the chosen copy while it is there", () => {
+		expect(findCoverCard([twin, dear], "dear", FILE)).toBe(dear);
+	});
+
+	it("goes back to automatic with no copy of that picture, no choice, or a choice made before the picture was kept", () => {
+		expect(resolveCover([dear, twin], "usd", "gone", "other.png").image).toBe("expensive.png");
+		expect(resolveCover([dear, twin], "usd", undefined, FILE).image).toBe("expensive.png");
+		expect(resolveCover([dear, twin], "usd", "gone").image).toBe("expensive.png");
+		expect(findCoverCard([dear, twin], "gone", undefined)).toBeUndefined();
+	});
+});
+
+// Scryfall asks for the artist's name wherever an artwork is shown alone: a cover comes with the name of the card it
+// took the picture from, never another card's.
+describe("a cover's artist", () => {
+	const cards = [
+		makeCardEntry({ id: "a", artCropUrl: "cheap.png", priceUsd: "1.00", artist: "Ann" }),
+		makeCardEntry({ id: "b", artCropUrl: "expensive.png", priceUsd: "50.00", artist: "Bob" }),
+	];
+
+	it("is that of the card the picture comes from, chosen or picked", () => {
+		expect(resolveCover(cards, "usd")).toEqual({ image: "expensive.png", artist: "Bob" });
+		expect(resolveCover(cards, "usd", "a")).toEqual({ image: "cheap.png", artist: "Ann" });
+		const deck = [
+			{ scryfallId: "x", artCropUrl: "first.png", imageUrl: "", artist: "Cy" },
+			{ scryfallId: "y", artCropUrl: "boss.png", imageUrl: "", artist: "Di", deckFunctionOverride: "Commander" },
+		];
+		expect(resolveDeckCover(deck)).toEqual({ image: "boss.png", artist: "Di" });
+		expect(resolveDeckCover(deck, "x")).toEqual({ image: "first.png", artist: "Cy" });
+	});
+
+	it("follows the picture when the priciest card has none", () => {
+		const blank = makeCardEntry({ artCropUrl: "", imageUrl: "", priceUsd: "99.00", artist: "Nobody" });
+		expect(pickCover([cards[0], blank], "usd")).toEqual({ image: "cheap.png", artist: "Ann" });
+	});
+
+	it("is empty with no picture, and for a card whose artist is not stored", () => {
+		expect(pickCover([makeCardEntry({ artCropUrl: "", imageUrl: "", artist: "Nobody" })], "usd")).toEqual({
+			image: "",
+			artist: "",
+		});
+		expect(pickDeckCover([{ artCropUrl: "old.png", imageUrl: "" }])).toEqual({ image: "old.png", artist: "" });
+	});
+
+	it("goes with the groups of the galleries", () => {
+		const groups = groupByList([{ id: "list1", name: "Zeta" }], cards.map((c) => ({ ...c, listId: "list1" })), "usd");
+		expect(groups[0].cover).toEqual({ image: "expensive.png", artist: "Bob" });
 	});
 });
 
@@ -382,9 +459,9 @@ describe("displayedPriceOf", () => {
 	});
 });
 
-describe("pickDeckCoverImage", () => {
+describe("pickDeckCover", () => {
 	it("returns an empty string for an empty deck", () => {
-		expect(pickDeckCoverImage([])).toBe("");
+		expect(pickDeckCover([]).image).toBe("");
 	});
 
 	it("picks the commander's art when the deck has one, regardless of order", () => {
@@ -395,7 +472,7 @@ describe("pickDeckCoverImage", () => {
 			{ artCropUrl: "commander.png", imageUrl: "commander-full.png", deckFunctionOverride: "Commander" },
 			{ artCropUrl: "main2.png", imageUrl: "main2-full.png" },
 		];
-		expect(pickDeckCoverImage(cards)).toBe("commander.png");
+		expect(pickDeckCover(cards).image).toBe("commander.png");
 	});
 
 	it("falls back to the first card when the deck has no commander", () => {
@@ -403,11 +480,11 @@ describe("pickDeckCoverImage", () => {
 			{ artCropUrl: "first.png", imageUrl: "first-full.png" },
 			{ artCropUrl: "second.png", imageUrl: "second-full.png" },
 		];
-		expect(pickDeckCoverImage(cards)).toBe("first.png");
+		expect(pickDeckCover(cards).image).toBe("first.png");
 	});
 });
 
-describe("resolveDeckCoverImage", () => {
+describe("resolveDeckCover", () => {
 	const cards = [
 		{ scryfallId: "a", artCropUrl: "first.png", imageUrl: "first-full.png" },
 		{
@@ -418,16 +495,16 @@ describe("resolveDeckCoverImage", () => {
 		},
 	];
 
-	it("falls back to pickDeckCoverImage when no coverCardId is given", () => {
-		expect(resolveDeckCoverImage(cards)).toBe("commander.png");
+	it("falls back to pickDeckCover when no coverCardId is given", () => {
+		expect(resolveDeckCover(cards).image).toBe("commander.png");
 	});
 
 	it("uses the manually chosen card's art when its scryfallId is found", () => {
-		expect(resolveDeckCoverImage(cards, "a")).toBe("first.png");
+		expect(resolveDeckCover(cards, "a").image).toBe("first.png");
 	});
 
 	it("falls back to the automatic pick when coverCardId no longer matches any card", () => {
-		expect(resolveDeckCoverImage(cards, "gone")).toBe("commander.png");
+		expect(resolveDeckCover(cards, "gone").image).toBe("commander.png");
 	});
 });
 
@@ -503,12 +580,12 @@ describe("groupByList", () => {
 		expect(zeta.totalValue).toBe(2);
 	});
 
-	it("gives an empty list a zero total and no cover image", () => {
+	it("gives an empty list a zero total and no cover", () => {
 		const lists: CollectionList[] = [{ id: "empty", name: "Empty" }];
 		const groups = groupByList(lists, [], "usd");
 		expect(groups[0].totalQty).toBe(0);
 		expect(groups[0].totalValue).toBe(0);
-		expect(groups[0].coverImage).toBe("");
+		expect(groups[0].cover.image).toBe("");
 	});
 
 	it("uses the list's manually chosen cover card when set", () => {
@@ -518,7 +595,7 @@ describe("groupByList", () => {
 			makeCardEntry({ listId: "list1", priceUsd: "50.00", artCropUrl: "pricey.png" }),
 		];
 		const groups = groupByList(lists, collection, "usd");
-		expect(groups[0].coverImage).toBe("chosen.png");
+		expect(groups[0].cover.image).toBe("chosen.png");
 	});
 
 	it("picks the cover from the price shown in the display currency", () => {
@@ -527,8 +604,8 @@ describe("groupByList", () => {
 			makeCardEntry({ listId: "list1", artCropUrl: "usd-star.png", priceUsd: "50.00", priceEur: "1.00" }),
 			makeCardEntry({ listId: "list1", artCropUrl: "eur-star.png", priceUsd: "2.00", priceEur: "30.00" }),
 		];
-		expect(groupByList(lists, collection, "usd")[0].coverImage).toBe("usd-star.png");
-		expect(groupByList(lists, collection, "eur")[0].coverImage).toBe("eur-star.png");
+		expect(groupByList(lists, collection, "usd")[0].cover.image).toBe("usd-star.png");
+		expect(groupByList(lists, collection, "eur")[0].cover.image).toBe("eur-star.png");
 	});
 
 	it("passes the list's manually chosen icon through untouched", () => {
@@ -593,7 +670,7 @@ describe("groupByWantlist", () => {
 			makeWantlistCardEntry({ listId: "w1", artCropUrl: "usd-star.png", priceUsd: "50.00", priceEur: "1.00" }),
 			makeWantlistCardEntry({ listId: "w1", artCropUrl: "eur-star.png", priceUsd: "2.00", priceEur: "30.00" }),
 		];
-		expect(groupByWantlist(wantlists, wantlistCards, "usd")[0].coverImage).toBe("usd-star.png");
-		expect(groupByWantlist(wantlists, wantlistCards, "eur")[0].coverImage).toBe("eur-star.png");
+		expect(groupByWantlist(wantlists, wantlistCards, "usd")[0].cover.image).toBe("usd-star.png");
+		expect(groupByWantlist(wantlists, wantlistCards, "eur")[0].cover.image).toBe("eur-star.png");
 	});
 });

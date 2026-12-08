@@ -1,4 +1,5 @@
 import type { CollectionCard } from "./card-model";
+import { formatCount } from "./number-format";
 
 // The progress of a list linked to a set (CollectionList.linkedSet): how many cards of the set the list holds, out of how many. The pure half:
 // reading the file of set sizes (sets.json, written by the price-history data job from MTGJSON's list of sets) and counting. No network.
@@ -150,10 +151,10 @@ export function setProgress(cards: readonly HeldCard[], code: string, size: SetS
 
 // What is written on a list's tile and at the top of the list. The space does not break, so the count never ends up
 // under its word.
-export const formatSetProgress = (p: SetProgress) => `Set\u00a0${p.owned}/${p.size}`;
+export const formatSetProgress = (p: SetProgress) => `Set\u00a0${formatCount(p.owned)}/${formatCount(p.size)}`;
 
 // The same, spelled out (the tooltip).
 export function describeSetProgress(p: SetProgress, set: { code: string; name: string }): string {
 	const what = p.wholeSet ? `${set.name} (${set.code.toUpperCase()}), the whole set` : `the base set of ${set.name} (${set.code.toUpperCase()})`;
-	return `This list holds ${p.owned} of the ${p.size} cards of ${what}. Any finish or language counts, proxies don't.`;
+	return `This list holds ${formatCount(p.owned)} of the ${formatCount(p.size)} cards of ${what}. Any finish or language counts, proxies don't.`;
 }

@@ -37,7 +37,7 @@ import {
 	arrangePanelForArt,
 	renderArtCredit,
 } from "../ui/card-detail-fx";
-import { applyCardWindowLayout, watchCardWindowLayout } from "../ui/card-window-layout";
+import { applyCardWindowLayout, watchCardWindowLayout, markCardWithTwoNames } from "../ui/card-window-layout";
 import {
 	artworkUrl,
 	isAlphaSet,
@@ -236,6 +236,7 @@ export class DeckCardDetailModal extends Modal {
 
 		const isAlpha = isAlphaSet(this.card.setCode);
 		const imageColumn = layout.createDiv({ cls: "mtg-card-detail-image-column" });
+		markCardWithTwoNames(imageColumn, this.card.name);
 
 		// The elements and values the pieces of draw() share (see DetailDrawRefs): only filled in by the piece that creates them.
 		const refs: DetailDrawRefs = {
@@ -562,7 +563,9 @@ export class DeckCardDetailModal extends Modal {
 
 	// Quantity stepper, finish, copy-to and the grading toggle. Returns the two boxes the phone's art mode moves (arrangePanelForArt).
 	private drawAttributeRow(panel: HTMLElement, refs: DetailDrawRefs) {
-		const attrRow = panel.createDiv({ cls: "mtg-card-detail-box-row" });
+		const attrRow = panel.createDiv({
+			cls: "mtg-card-detail-box-row mtg-card-detail-attr-row mtg-card-detail-attr-row-with-grading",
+		});
 		const qtyBox = attrRow.createDiv({ cls: "mtg-card-detail-box mtg-card-detail-qty-box" });
 		qtyBox.createDiv({ cls: "mtg-card-detail-qty-label", text: "Quantity" });
 		const stepper = qtyBox.createDiv({ cls: "mtg-stepper mtg-stepper-horizontal" });

@@ -1,6 +1,7 @@
 import type { CardbaseFinish } from "../api/cardbase";
 import { MOVER_HIGH_PRICE, MOVER_HIGH_PRICE_MAX_JUMP_RATIO, MOVER_MAX_JUMP_RATIO, MOVER_MIN_PRICE, moverFinishOf } from "./market-movers";
 import { cardValue, effectiveFinish, type PricedCard, type PriceCurrency } from "./price";
+import { formatCount, groupThousands } from "./number-format";
 
 /* -------------------------------------------------------------------------- */
 /* The price trend of a list or a deck: the percentage next to its total.
@@ -103,11 +104,11 @@ export function computePriceTrend(
 /** "+2.3% (7d)", "-1.8% (7d)". The period is written out: a phone has no tooltip to say it. The arrow of a rise or a fall is drawn beside it by the view. */
 export function formatPriceTrend(trend: PriceTrend): string {
 	const sign = trend.percent > 0 ? "+" : "";
-	return `${sign}${trend.percent.toFixed(1)}% (${PRICE_TREND_DAYS}d)`;
+	return `${sign}${groupThousands(trend.percent.toFixed(1))}% (${PRICE_TREND_DAYS}d)`;
 }
 
 export function describePriceTrend(trend: PriceTrend, currency: PriceCurrency): string {
 	const market = currency === "eur" ? "Cardmarket" : "TCGplayer";
-	const copies = `${trend.countedCopies} of ${trend.pricedCopies} ${trend.pricedCopies === 1 ? "copy" : "copies"}`;
+	const copies = `${formatCount(trend.countedCopies)} of ${formatCount(trend.pricedCopies)} ${trend.pricedCopies === 1 ? "copy" : "copies"}`;
 	return `${market} price change over ${PRICE_TREND_DAYS} days for the cards now here (${copies} compared)`;
 }

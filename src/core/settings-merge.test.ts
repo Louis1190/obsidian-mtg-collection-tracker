@@ -699,3 +699,71 @@ describe("mergeSettings — the value history (one point per day, keyed by the d
 		expect(Object.keys(snapshotScalars(local))).not.toContain("valueHistory");
 	});
 });
+
+describe("mergeSettings — the price alerts (one entity per printing, finish and direction)", () => {
+	const alert = (scryfallId: string, target: number, dateModified: number): Obj => ({
+		id: `above:${scryfallId}:regular`,
+		scryfallId,
+		finish: "regular",
+		direction: "above",
+		target,
+		currency: "eur",
+		dateModified,
+	});
+
+	it("two devices that set alerts on other cards end up with both", () => {
+		const a = settings({ priceAlerts: [alert("s1", 10, 1)] });
+		const b = settings({ priceAlerts: [alert("s2", 20, 2)] });
+		const ab = run(null, a, b).merged;
+		const ba = run(null, b, a).merged;
+		expect(ab.priceAlerts.map((x: Obj) => x.scryfallId).sort()).toEqual(["s1", "s2"]);
+		expect(settingsEqual(ab, ba)).toBe(true);
+	});
+
+	it("the same alert changed on two devices keeps the newest target", () => {
+		const a = settings({ priceAlerts: [alert("s1", 10, 1000)] });
+		const b = settings({ priceAlerts: [alert("s1", 12, 2000)] });
+		expect(run(null, a, b).merged.priceAlerts).toEqual([alert("s1", 12, 2000)]);
+		expect(run(null, b, a).merged.priceAlerts).toEqual([alert("s1", 12, 2000)]);
+	});
+
+	it("a device on an older version, with no alert, never removes the other's", () => {
+		const withAlert = settings({ priceAlerts: [alert("s1", 10, 1)] });
+		expect(run(null, withAlert, settings()).merged.priceAlerts).toHaveLength(1);
+		expect(run(null, settings(), withAlert).merged.priceAlerts).toHaveLength(1);
+	});
+
+	it("a removed alert leaves a tombstone, which beats the copy another device still holds", () => {
+		const removed = settings({ priceAlerts: [] as Obj[], syncTombstones: { priceAlerts: { "above:s1:regular": 5000 } } });
+		const stale = settings({ priceAlerts: [alert("s1", 10, 1000)] });
+		expect(run(null, removed, stale).merged.priceAlerts).toEqual([]);
+		expect(run(null, stale, removed).merged.priceAlerts).toEqual([]);
+		// Set again after the removal, it stays.
+		const again = settings({ priceAlerts: [alert("s1", 11, 6000)] });
+		expect(run(null, removed, again).merged.priceAlerts).toHaveLength(1);
+	});
+});
+
+// repairTwoFaceCards (plugin/migrations.ts) fills a row and moves its dateModified by one millisecond. These pin why.
+describe("a row repaired by one device, still empty on another", () => {
+	const empty = card("c1", { colors: [], manaCost: "" });
+	const repaired = card("c1", { colors: ["U"], manaCost: "{3}{U}", dateModified: 101 });
+	const merged = (local: Obj, remote: Obj): Obj => (mergeSettings(null, settings({ collection: [local] }), settings({ collection: [remote] })).merged.collection as Obj[])[0];
+
+	it("keeps the repair whichever side holds it", () => {
+		expect(merged(repaired, empty).colors).toEqual(["U"]);
+		expect(merged(empty, repaired).colors).toEqual(["U"]);
+	});
+
+	it("would lose it without the millisecond", () => {
+		const sameDate = { ...repaired, dateModified: 100 };
+		expect(merged(sameDate, empty).colors).toEqual([]);
+		expect(merged(empty, sameDate).colors).toEqual([]);
+	});
+
+	it("still gives way to a later change made without the repair", () => {
+		const edited = { ...empty, count: 4, dateModified: 5000 };
+		expect(merged(repaired, edited).count).toBe(4);
+		expect(merged(edited, repaired).count).toBe(4);
+	});
+});

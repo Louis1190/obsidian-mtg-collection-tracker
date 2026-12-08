@@ -1,7 +1,8 @@
-import { artworkUrl, CollectionCard, WantlistCard, Finish } from "./card-model";
+import { artworkUrl, pictureKey, CollectionCard, WantlistCard, Finish } from "./card-model";
 import type { ScryfallCard } from "../api/scryfall";
 import type { CollectionList, LinkedSet, Wantlist, ListIcon } from "./data-model";
 import { LEGALITY_SEARCH_FORMATS } from "./card-search";
+import { groupThousands } from "./number-format";
 
 export interface ListGroup {
 	id: string;
@@ -9,7 +10,7 @@ export interface ListGroup {
 	cards: CollectionCard[];
 	totalQty: number;
 	totalValue: number;
-	coverImage: string;
+	cover: Cover;
 	// See CollectionList.listIcon (data-model.ts) — a simple pass-through,
 	// never resolved here (this module has no access to Scryfall/the plugin).
 	icon?: ListIcon;
@@ -76,7 +77,7 @@ export function getCardPriceNumber(card: PricedCard, currency: PriceCurrency): n
 export function formatCardPrice(card: PricedCard, currency: PriceCurrency): string {
 	const raw = getRawCardPrice(card, currency);
 	if (!raw) return "—";
-	return `${CURRENCY_LABELS[currency].symbol}${raw}`;
+	return `${CURRENCY_LABELS[currency].symbol}${groupThousands(raw)}`;
 }
 
 export function cardValue(card: PricedCard, currency: PriceCurrency = "usd"): number {
@@ -145,7 +146,7 @@ export const LEGALITY_FORMATS: { key: string; label: string }[] = LEGALITY_SEARC
 // Formats an already computed amount (e.g. a total sum), unlike
 // formatCardPrice which reads the raw price of a specific card.
 export function formatMoney(amount: number, currency: PriceCurrency): string {
-	return `${CURRENCY_LABELS[currency].symbol}${amount.toFixed(2)}`;
+	return `${CURRENCY_LABELS[currency].symbol}${groupThousands(amount.toFixed(2))}`;
 }
 
 // Signed change ("+€2.50" / "-$1.05"), for a price difference rather than an
@@ -155,7 +156,7 @@ export function formatMoney(amount: number, currency: PriceCurrency): string {
 export function formatSignedMoney(amount: number, currency: PriceCurrency): string {
 	const rounded = Math.abs(amount).toFixed(2);
 	const sign = amount < 0 && parseFloat(rounded) !== 0 ? "-" : "+";
-	return `${sign}${CURRENCY_LABELS[currency].symbol}${rounded}`;
+	return `${sign}${CURRENCY_LABELS[currency].symbol}${groupThousands(rounded)}`;
 }
 
 // Same principle as formatCardPrice, but for a raw search result (not yet a
@@ -163,11 +164,28 @@ export function formatSignedMoney(amount: number, currency: PriceCurrency): stri
 export function formatScryfallPrice(card: ScryfallCard, currency: PriceCurrency): string {
 	const raw = currency === "eur" ? card.prices?.eur : card.prices?.usd;
 	if (!raw) return "";
-	return `${CURRENCY_LABELS[currency].symbol}${raw}`;
+	return `${CURRENCY_LABELS[currency].symbol}${groupThousands(raw)}`;
 }
 
-// The picture a tile or a banner takes from a card: its artwork, else the whole card.
-const coverOf = (card: { artCropUrl: string; imageUrl: string }): string => artworkUrl(card) || card.imageUrl;
+// The picture a tile or a banner takes from a card (its artwork, else the whole card), with that card's artist:
+// the name must go wherever the artwork is shown alone (ui/cover-credit.ts). Both are "" when there is no picture.
+export interface Cover {
+	image: string;
+	artist: string;
+}
+
+export const NO_COVER: Readonly<Cover> = Object.freeze({ image: "", artist: "" });
+
+interface CoverSource {
+	artCropUrl: string;
+	imageUrl: string;
+	artist?: string;
+}
+
+const coverOf = (card: CoverSource): Cover => {
+	const image = artworkUrl(card) || card.imageUrl;
+	return image ? { image, artist: card.artist ?? "" } : NO_COVER;
+};
 
 // Cover rule of a list: empty -> no image, 1 card -> its artwork, 2 or more
 // cards -> the artwork of the most expensive card (unit price). The artwork
@@ -179,11 +197,8 @@ const coverOf = (card: { artCropUrl: string; imageUrl: string }): string => artw
 // One pass instead of a sort: same result (the first of several equally priced
 // cards wins, as the stable sort made it) without copying and re-pricing a
 // 10k-card collection at every render of the gallery.
-export function pickCoverImage(
-	cards: (PricedCard & { artCropUrl: string; imageUrl: string })[],
-	currency: PriceCurrency
-): string {
-	if (cards.length === 0) return "";
+export function pickCover(cards: (PricedCard & CoverSource)[], currency: PriceCurrency): Cover {
+	if (cards.length === 0) return NO_COVER;
 	if (cards.length === 1) return coverOf(cards[0]);
 	let mostExpensive = cards[0];
 	let topPrice = getCardPriceNumber(mostExpensive, currency);
@@ -194,30 +209,44 @@ export function pickCoverImage(
 			topPrice = price;
 		}
 	}
-	return coverOf(mostExpensive) || coverOf(cards[0]);
+	const top = coverOf(mostExpensive);
+	return top.image ? top : coverOf(cards[0]);
 }
 
-// Same rule as pickCoverImage above, except that a manual choice
+// The row a hand-chosen cover stands on: the chosen copy, or, once it has left the list, another showing the same
+// picture (an English and a French copy, two conditions).
+export function findCoverCard<T extends CoverSource & { id: string }>(
+	cards: T[],
+	coverCardId: string | undefined,
+	coverPicture: string | undefined
+): T | undefined {
+	if (!coverCardId) return undefined;
+	const chosen = cards.find((c) => c.id === coverCardId);
+	if (chosen || !coverPicture) return chosen;
+	// Through pictureKey too: the stored address may be in a format Scryfall has retired since.
+	const picture = pictureKey({ artCropUrl: coverPicture });
+	return cards.find((c) => pictureKey(c) === picture);
+}
+
+// Same rule as pickCover above, except that a manual choice
 // (CollectionList.coverCardId, ListSettingsModal's "Cover image")
-// wins if it still points to a card actually present in the list —
-// otherwise (card moved/deleted since) silent fallback to the usual
+// wins while a card of the list answers for it (findCoverCard above) —
+// otherwise (no copy of it left) silent fallback to the usual
 // auto-selection rather than a broken image or an exception.
-export function resolveCoverImage(
-	cards: (PricedCard & { id: string; artCropUrl: string; imageUrl: string })[],
+export function resolveCover(
+	cards: (PricedCard & CoverSource & { id: string })[],
 	currency: PriceCurrency,
-	coverCardId?: string
-): string {
-	if (coverCardId) {
-		const chosen = cards.find((c) => c.id === coverCardId);
-		if (chosen) return coverOf(chosen);
-	}
-	return pickCoverImage(cards, currency);
+	coverCardId?: string,
+	coverPicture?: string
+): Cover {
+	const chosen = findCoverCard(cards, coverCardId, coverPicture);
+	return chosen ? coverOf(chosen) : pickCover(cards, currency);
 }
 
-// Same principle as pickCoverImage above, but for a Deck: falls back to the
+// Same principle as pickCover above, but for a Deck: falls back to the
 // deck's Commander if it has one (idiomatic concept for a Commander/EDH
 // deck — see isDeckCommander, data-model.ts) rather than "the most
-// expensive card" like pickCoverImage, otherwise the deck's first card
+// expensive card" like pickCover, otherwise the deck's first card
 // (order of addition). DeckCard now carries a real persisted price
 // (2026-09-02, see "Data model notes", CLAUDE.md), so "the most expensive
 // card" would now be computable here with no network round trip — but this
@@ -229,29 +258,26 @@ export function resolveCoverImage(
 // typeLine/oracleText/keywords — Commander only ever exists through this
 // manual designation anyway (see its own comment), never through automatic
 // detection/the card-type fallback.
-export function pickDeckCoverImage(
-	cards: { artCropUrl: string; imageUrl: string; deckFunctionOverride?: string }[]
-): string {
-	if (cards.length === 0) return "";
+export function pickDeckCover(cards: (CoverSource & { deckFunctionOverride?: string })[]): Cover {
+	if (cards.length === 0) return NO_COVER;
 	const commander = cards.find((c) => c.deckFunctionOverride === "Commander");
-	const chosen = commander ?? cards[0];
-	return coverOf(chosen);
+	return coverOf(commander ?? cards[0]);
 }
 
-// Same principle as resolveCoverImage above — a manual choice
+// Same principle as resolveCover above — a manual choice
 // (Deck.coverCardId, DeckSettingsModal's "Cover image") wins if it
 // still points to a card actually present in the deck, identified by
 // scryfallId (DeckCard has no id field of its own) rather than by id as for
 // a list.
-export function resolveDeckCoverImage(
-	cards: { scryfallId: string; artCropUrl: string; imageUrl: string; deckFunctionOverride?: string }[],
+export function resolveDeckCover(
+	cards: (CoverSource & { scryfallId: string; deckFunctionOverride?: string })[],
 	coverCardId?: string
-): string {
+): Cover {
 	if (coverCardId) {
 		const chosen = cards.find((c) => c.scryfallId === coverCardId);
 		if (chosen) return coverOf(chosen);
 	}
-	return pickDeckCoverImage(cards);
+	return pickDeckCover(cards);
 }
 
 export function groupByList(
@@ -268,7 +294,7 @@ export function groupByList(
 				cards,
 				totalQty: cards.reduce((s, c) => s + c.count, 0),
 				totalValue: cards.reduce((s, c) => s + cardValue(c, currency), 0),
-				coverImage: resolveCoverImage(cards, currency, list.coverCardId),
+				cover: resolveCover(cards, currency, list.coverCardId, list.coverPicture),
 				icon: list.listIcon,
 				linkedSet: list.linkedSet,
 			};
@@ -282,7 +308,7 @@ export interface WantlistGroup {
 	cards: WantlistCard[];
 	totalQty: number;
 	totalValue: number;
-	coverImage: string;
+	cover: Cover;
 	// See ListGroup.icon above — same pass-through, on the wantlist side.
 	icon?: ListIcon;
 }
@@ -301,7 +327,7 @@ export function groupByWantlist(
 				cards,
 				totalQty: cards.reduce((s, c) => s + c.count, 0),
 				totalValue: cards.reduce((s, c) => s + cardValue(c, currency), 0),
-				coverImage: resolveCoverImage(cards, currency, wantlist.coverCardId),
+				cover: resolveCover(cards, currency, wantlist.coverCardId, wantlist.coverPicture),
 				icon: wantlist.listIcon,
 			};
 		})

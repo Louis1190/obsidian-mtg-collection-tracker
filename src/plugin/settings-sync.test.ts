@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { DEFAULT_SETTINGS } from "../core/data-model";
 import { settingsEqual } from "../core/settings-merge";
 import { readValuePoints, recordValuePoint } from "../core/value-history";
+import { priceAlertId, readListAlerts, readPriceAlerts, withPriceAlert } from "../core/price-alerts";
+import { setCollectionCardFinish } from "./collection-mutations";
+import { followPriceAlerts } from "./price-alerts";
 import {
 	normalizeDataFolder,
 	CUSTOM_DATA_FILE_NAME,
@@ -11,7 +14,10 @@ import {
 	SYNC_BACKUP_KEEP,
 	saveSyncBackup,
 	mergeForeignText,
+	MERGE_WRITE_MAX,
+	MERGE_WRITE_WINDOW_MS,
 } from "./settings-sync";
+import { flushPendingSave } from "./lifecycle";
 
 // settings-sync.ts imports Notice/normalizePath from "obsidian" at module
 // level (the npm package only provides types) — same constraint as
@@ -1018,6 +1024,8 @@ describe("random multi-device sessions", () => {
 	const INBOX_OPS = Number(process.env.SYNC_INBOX_OPS ?? 0.1);
 	// Share of the steps that write a point of the value history (SYNC_VALUE_OPS=0 gives the sessions as they were before it).
 	const VALUE_OPS = Number(process.env.SYNC_VALUE_OPS ?? 0.15);
+	// Share of the steps that set, change or remove a price alert (SYNC_ALERT_OPS=0 gives the sessions without them).
+	const ALERT_OPS = Number(process.env.SYNC_ALERT_OPS ?? 0.15);
 	for (let seed = 1; seed <= SEEDS; seed++) {
 		it(`seed ${seed}`, async () => {
 			const rnd = mulberry32(seed);
@@ -1055,6 +1063,12 @@ describe("random multi-device sessions", () => {
 			const rndV = mulberry32(seed * 104729 + 7);
 			const valueWrites = new Map<string, Set<number>>(); // day → every usd figure written for it
 
+			// Devices that set, change and remove price alerts (core/price-alerts.ts) on a few printings, from a FOURTH generator.
+			const rndA = mulberry32(seed * 15485863 + 5);
+			const alertTouched = new Map<string, number>(); // id → last time it was set
+			const alertRemoved = new Map<string, number>(); // id → last time it was removed
+			const alertTargets = new Map<string, Set<number>>(); // id → every target ever typed for it
+
 			for (let step = 0; step < STEPS; step++) {
 				t += 1000;
 				setNow(t);
@@ -1069,6 +1083,33 @@ describe("random multi-device sessions", () => {
 						valueWrites.get(day)!.add(usd);
 					}
 					await vdev.persistSettings();
+					t += 7;
+					setNow(t);
+				}
+				if (rndA() < ALERT_OPS) {
+					const adev = devices[Math.floor(rndA() * devices.length)];
+					const scryfallId = `p${Math.floor(rndA() * 4)}`;
+					const id = priceAlertId("above", scryfallId, "regular");
+					const stored = readPriceAlerts(adev.settings.priceAlerts);
+					if (stored.some((x) => x.id === id) && rndA() < 0.35) {
+						adev.settings.priceAlerts = withPriceAlert(adev.settings.priceAlerts, id, null);
+						alertRemoved.set(id, t);
+					} else {
+						const target = 1 + Math.floor(rndA() * 1000);
+						adev.settings.priceAlerts = withPriceAlert(adev.settings.priceAlerts, id, {
+							id,
+							scryfallId,
+							finish: "regular",
+							direction: "above",
+							target,
+							currency: "usd",
+							dateModified: t,
+						});
+						alertTouched.set(id, t);
+						if (!alertTargets.has(id)) alertTargets.set(id, new Set());
+						alertTargets.get(id)!.add(target);
+					}
+					await adev.persistSettings();
 					t += 7;
 					setNow(t);
 				}
@@ -1173,6 +1214,15 @@ describe("random multi-device sessions", () => {
 				setNow(t);
 				await dev.persistSettings();
 			}
+			// The plugin also looks every 5 s, whether or not a file arrived: that is when what its anti-loop safeguard held
+			// back gets written, once the pause is over.
+			const pollAll = async () => {
+				for (const dev of devices) {
+					t += MERGE_WRITE_WINDOW_MS;
+					setNow(t);
+					await dev.checkForExternalChange();
+				}
+			};
 			for (let round = 0; round < 12; round++) {
 				for (const from of devices) {
 					for (const to of devices) {
@@ -1183,7 +1233,13 @@ describe("random multi-device sessions", () => {
 						if (deliver(from.fs, to.fs)) await to.checkForExternalChange();
 					}
 				}
+				await pollAll();
 				if (devices.every((d) => settingsEqual(d.settings, devices[0].settings))) break;
+			}
+			// Nothing is left in memory only: a restart would find on each device what it shows now.
+			const rows = (s: Obj) => ({ collection: s.collection, lists: s.lists, decks: s.decks });
+			for (const d of devices) {
+				expect(settingsEqual(rows(JSON.parse(d.fs.data()!.text)) as never, rows(d.settings) as never), "disk behind memory").toBe(true);
 			}
 
 			const [a, b, c] = devices;
@@ -1198,6 +1254,19 @@ describe("random multi-device sessions", () => {
 				for (const [day, usds] of valueWrites) {
 					expect(held.has(day), `day ${day} of the value history is gone`).toBe(true);
 					expect(usds.has(held.get(day)!), `day ${day} holds a figure nobody wrote`).toBe(true);
+				}
+			}
+			// An alert set and never removed afterwards is there; one removed and not set again is not; what is there is a
+			// target somebody typed.
+			for (const d of devices) {
+				const held = new Map(readPriceAlerts(d.settings.priceAlerts).map((x) => [x.id, x.target]));
+				for (const [id, set] of alertTouched) {
+					const removed = alertRemoved.get(id) ?? 0;
+					if (set > removed + MARGIN_MS) expect(held.has(id), `price alert ${id} is gone`).toBe(true);
+					if (held.has(id)) expect(alertTargets.get(id)!.has(held.get(id)!), `price alert ${id} holds a target nobody typed`).toBe(true);
+				}
+				for (const [id, removed] of alertRemoved) {
+					if (removed > (alertTouched.get(id) ?? 0) + MARGIN_MS) expect(held.has(id), `removed price alert ${id} came back`).toBe(false);
 				}
 			}
 			// However many Inboxes the devices invented, one is left, and no card points at a dropped one.
@@ -1236,6 +1305,7 @@ describe("random multi-device sessions", () => {
 						if (deliver(from.fs, to.fs)) await to.checkForExternalChange();
 					}
 				}
+				await pollAll();
 			}
 			expect(devices.map((d) => d.fs.dataWrites), "files kept being rewritten after convergence").toEqual(writesBefore);
 			for (const k of keys) {
@@ -1255,4 +1325,135 @@ describe("random multi-device sessions", () => {
 			}
 		});
 	}
+});
+
+// The alert changes its id when it follows its card (the finish is part of it): for the merge that is one removal and one
+// new entity, and a device that has not heard of it yet must not bring the old one back.
+describe("an alert that followed its card, between two devices", () => {
+	const alert = { id: "above:s1:regular", scryfallId: "s1", finish: "regular", direction: "above", target: 25, currency: "usd", dateModified: 900 };
+
+	async function changedOnTheMac() {
+		setNow(900);
+		const mac = await deviceWith();
+		mac.settings.collection = [card("a", { scryfallId: "s1", finish: "regular" })];
+		mac.settings.priceAlerts = [alert];
+		setNow(1000);
+		await mac.persistSettings();
+		const ipad = await cloneDevice(mac);
+		mac.followPriceAlerts = followPriceAlerts.bind(mac as never);
+		mac.saveSettings = vi.fn();
+		setNow(2000);
+		setCollectionCardFinish.call(mac as never, "a", "foiled");
+		await mac.persistSettings();
+		return { mac, ipad };
+	}
+
+	const held = (dev: Obj) => readPriceAlerts(dev.settings.priceAlerts).map((a) => `${a.id}=${a.target}`);
+
+	it("reaches the other device", async () => {
+		const { mac, ipad } = await changedOnTheMac();
+		expect(deliver(mac.fs, ipad.fs)).toBe(true);
+		setNow(3000);
+		await ipad.checkForExternalChange();
+		expect(held(ipad)).toEqual(["above:s1:foiled=25"]);
+		expect(ipad.settings.collection[0].finish).toBe("foiled");
+	});
+
+	it("is not undone by a device that still had the old one and wrote afterwards", async () => {
+		const { mac, ipad } = await changedOnTheMac();
+		setNow(3000);
+		ipad.settings.collection.push(card("b", { dateModified: 3000 }));
+		await ipad.persistSettings();
+		expect(held(ipad)).toEqual(["above:s1:regular=25"]);
+		expect(deliver(ipad.fs, mac.fs)).toBe(true);
+		setNow(4000);
+		await mac.checkForExternalChange();
+		expect(held(mac)).toEqual(["above:s1:foiled=25"]);
+		expect(ids(mac)).toEqual(["a", "b"]);
+		expect(deliver(mac.fs, ipad.fs)).toBe(true);
+		await ipad.checkForExternalChange();
+		expect(held(ipad)).toEqual(["above:s1:foiled=25"]);
+	});
+});
+
+// A target on a list's total is one more entry of the same collection: deleting the list on one device must end it on all.
+describe("a list's target, between two devices", () => {
+	const target = { id: "list:above:l1", listId: "l1", direction: "above", target: 100, currency: "usd", dateModified: 900 };
+	const lists = () => [{ id: "l1", name: "Binder", dateCreated: 1 }];
+
+	it("goes with its list when the list is deleted on the other device", async () => {
+		setNow(900);
+		const mac = await deviceWith();
+		mac.settings.lists = [...mac.settings.lists, ...lists()];
+		mac.settings.priceAlerts = [target];
+		setNow(1000);
+		await mac.persistSettings();
+		const ipad = await cloneDevice(mac);
+		expect(readListAlerts(ipad.settings.priceAlerts)).toHaveLength(1);
+
+		mac.settings.lists = mac.settings.lists.filter((l: Obj) => l.id !== "l1");
+		mac.settings.priceAlerts = withPriceAlert(mac.settings.priceAlerts, target.id, null);
+		setNow(2000);
+		await mac.persistSettings();
+		expect(deliver(mac.fs, ipad.fs)).toBe(true);
+		setNow(3000);
+		await ipad.checkForExternalChange();
+		expect(readListAlerts(ipad.settings.priceAlerts)).toEqual([]);
+	});
+});
+
+// Past MERGE_WRITE_MAX rewrites in the window the safeguard stops answering. Until 2026-12-08 the merged state it held
+// back then stayed in memory only, and was lost at the next start unless the person changed something.
+describe("the anti-loop safeguard", () => {
+	let t = 0;
+	// The other side replaces the file with its own version, which lacks "mine", and the device looks.
+	const otherSideWrites = async (dev: Obj, theirs: Obj, n: number) => {
+		t += 1000;
+		setNow(t);
+		dev.fs.files.set(DATA, { text: JSON.stringify({ ...theirs, collection: [card(`theirs-${n}`)] }), mtime: t });
+		await dev.checkForExternalChange();
+	};
+	const onDisk = (dev: Obj) => (JSON.parse(dev.fs.data()!.text).collection as Obj[]).map((c) => c.id);
+	const heldBack = async () => {
+		const dev = await seededDevice([card("mine")], 1000);
+		const theirs = JSON.parse(dev.fs.data()!.text);
+		t = 2000;
+		for (let i = 0; i <= MERGE_WRITE_MAX; i++) await otherSideWrites(dev, theirs, i);
+		expect(ids(dev)).toContain("mine");
+		expect(onDisk(dev)).not.toContain("mine");
+		return { dev, theirs };
+	};
+	const later = async (dev: Obj) => {
+		t += MERGE_WRITE_WINDOW_MS + 1;
+		setNow(t);
+		await dev.checkForExternalChange();
+	};
+
+	it("writes what it held back once the pause is over", async () => {
+		const { dev } = await heldBack();
+		await dev.checkForExternalChange();
+		expect(onDisk(dev)).not.toContain("mine");
+		await later(dev);
+		expect(onDisk(dev)).toContain("mine");
+	});
+
+	it("does so once only, so that two devices answering each other still come to a stop", async () => {
+		const { dev, theirs } = await heldBack();
+		await later(dev);
+		for (let i = 10; i <= 10 + MERGE_WRITE_MAX; i++) await otherSideWrites(dev, theirs, i);
+		expect(onDisk(dev)).not.toContain("mine");
+		await later(dev);
+		expect(onDisk(dev)).not.toContain("mine");
+		// A local change writes everything, and arms the late write again.
+		await dev.persistSettings();
+		expect(onDisk(dev)).toContain("mine");
+		expect(dev.mergeCatchUpUsed).toBe(false);
+	});
+
+	it("writes it at once when the plugin unloads", async () => {
+		const { dev } = await heldBack();
+		dev.pendingSaveTimer = null;
+		await flushPendingSave.call(dev as never);
+		expect(onDisk(dev)).toContain("mine");
+	});
 });

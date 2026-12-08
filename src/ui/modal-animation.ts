@@ -1,5 +1,6 @@
 import { setIcon } from "obsidian";
 import type { Modal } from "obsidian";
+import { applyAppearance } from "./color-scheme";
 
 /* -------------------------------------------------------------------------- */
 /*  Shared modal chrome for every modal in this plugin: the open/close        */
@@ -26,6 +27,9 @@ function getModalBackdropEl(modal: Modal): HTMLElement | null {
 // already in its final state from its first paint, with no visible
 // transition.
 export function applyModalOpenAnimation(modal: Modal) {
+	// Every window of the plugin comes through here: it is where it gets the colour scheme and the accent chosen in the settings (it hangs on
+	// <body>, outside the view, so it cannot inherit them).
+	applyAppearance(modal.containerEl);
 	modal.modalEl.addClass("mtg-modal-anim-frame");
 	window.requestAnimationFrame(() => {
 		modal.modalEl.addClass("mtg-modal-visible");

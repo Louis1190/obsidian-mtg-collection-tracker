@@ -1,7 +1,7 @@
 import { App, Modal, Notice } from "obsidian";
 import type MTGCollectionPlugin from "../plugin";
 import type { MTGCollectionView } from "../view";
-import { groupByList } from "../core/price";
+import { findCoverCard, groupByList } from "../core/price";
 import { applyModalOpenAnimation, closeModalAnimated, addModalCloseButton } from "../ui/modal-animation";
 import { MergeListsModal } from "./merge-modals";
 import {
@@ -24,7 +24,9 @@ import {
 	renderSaveRow,
 } from "./entity-settings-controls";
 import { chosenSet, renderSetField, renderSetSuggestions, renderSetLinkReviewScreen } from "./set-link-field";
+import { renderListAlertField, type ListAlertField } from "./list-alert-field";
 import type { LinkedSet } from "../core/data-model";
+import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
 /*  List actions modal ("...")                                                */
@@ -42,6 +44,7 @@ export class ListSettingsModal extends Modal {
 	private reviewingSetLinks = false;
 	// What has been typed in the name field and not saved yet: a redraw (a set linked, an icon chosen) must not lose it.
 	private typedName: string | null = null;
+	private alertField: ListAlertField | null = null;
 	// State of the icon picker (current choice, tab, deduplicated sets), see IconPickerState.
 	private iconPicker = newIconPickerState();
 
@@ -66,11 +69,14 @@ export class ListSettingsModal extends Modal {
 	}
 
 	close() {
+		this.alertField?.save();
 		closeModalAnimated(this, () => super.close());
 	}
 
 	draw() {
 		const { contentEl } = this;
+		this.alertField?.save();
+		this.alertField = null;
 		contentEl.empty();
 		contentEl.addClass("mtg-list-actions-modal");
 
@@ -86,7 +92,7 @@ export class ListSettingsModal extends Modal {
 			).length;
 			renderConfirmScreen(contentEl, {
 				title: "Delete list?",
-				message: `Are you sure you want to delete "${list.name}"? This will remove ${cardCount} card(s) from your collection. This cannot be undone.`,
+				message: `Are you sure you want to delete "${list.name}"? This will remove ${formatCount(cardCount)} card(s) from your collection. This cannot be undone.`,
 				confirmLabel: "Yes, delete",
 				onConfirm: () => {
 					this.plugin.deleteList(list.id);
@@ -110,7 +116,7 @@ export class ListSettingsModal extends Modal {
 			).length;
 			renderConfirmScreen(contentEl, {
 				title: "Clear list?",
-				message: `Are you sure you want to remove all ${cardCount} card(s) from "${list.name}"? The list itself will be kept. This cannot be undone.`,
+				message: `Are you sure you want to remove all ${formatCount(cardCount)} card(s) from "${list.name}"? The list itself will be kept. This cannot be undone.`,
 				confirmLabel: "Yes, clear",
 				onConfirm: () => {
 					this.plugin.clearList(list.id);
@@ -149,13 +155,14 @@ export class ListSettingsModal extends Modal {
 
 		// "Cover image" screen (renderCoverPickerScreen, entity-settings-screens.ts).
 		if (this.pickingCoverImage) {
+			const rows = this.plugin.settings.collection.filter((c) => c.listId === list.id);
 			renderCoverPickerScreen(contentEl, {
 				noun: "list",
-				cards: this.plugin.settings.collection
-					.filter((c) => c.listId === list.id)
+				cards: [...rows]
 					.sort((a, b) => a.name.localeCompare(b.name))
-					.map((c) => ({ key: c.id, name: c.name, artCropUrl: c.artCropUrl, imageUrl: c.imageUrl })),
-				currentKey: list.coverCardId,
+					.map((c) => ({ key: c.id, name: c.name, artCropUrl: c.artCropUrl, imageUrl: c.imageUrl, artist: c.artist })),
+				// The copy the cover stands on, which may no longer be the one chosen.
+				currentKey: findCoverCard(rows, list.coverCardId, list.coverPicture)?.id ?? list.coverCardId,
 				save: (key) => this.plugin.setListCoverCard(list.id, key),
 				onDone: () => {
 					this.pickingCoverImage = false;
@@ -258,6 +265,8 @@ export class ListSettingsModal extends Modal {
 				this.draw();
 			},
 		});
+
+		this.alertField = renderListAlertField(contentEl, this.plugin, list.id, "above");
 
 		addSectionTitle(contentEl, "Actions");
 

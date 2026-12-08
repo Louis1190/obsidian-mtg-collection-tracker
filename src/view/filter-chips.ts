@@ -15,6 +15,7 @@ import { Platform, setIcon } from "obsidian";
 import type { MTGCollectionView } from "../view";
 import { setSvgMarkup } from "../ui/svg-markup";
 import { keepFieldFocusOnPress } from "../ui/keep-field-focus";
+import { formatCount } from "../core/number-format";
 
 /* ---------------------------------------------------------------------------- */
 /* Chip search bar (My Collection / My Decks / My Wantlists): chips, numeric filter, suggestions. */
@@ -384,7 +385,7 @@ export function renderChipFilter(this: MTGCollectionView,
 			const nameAndCount = mainArea.createDiv({ cls: "mtg-filter-suggestion-name-count" });
 			nameAndCount.createSpan({ text: s.display });
 			if (s.count !== undefined) {
-				nameAndCount.createSpan({ cls: "mtg-filter-suggestion-count", text: `(${s.count})` });
+				nameAndCount.createSpan({ cls: "mtg-filter-suggestion-count", text: `(${formatCount(s.count)})` });
 			}
 			// mousedown+preventDefault rather than click: prevents the input from
 			// losing focus before the selection is taken into account.
@@ -553,7 +554,9 @@ export function getKeywordSuggestions(this: MTGCollectionView,
 	// same bug a second time.
 	const cap =
 		allMatches.length > 0 &&
-		(allMatches.every((s) => s.category === "legality") || allMatches.every((s) => s.category === "border"))
+		(allMatches.every((s) => s.category === "legality") ||
+			allMatches.every((s) => s.category === "border") ||
+			allMatches.every((s) => s.category === "type"))
 			? 10
 			: 6;
 	const combined = allMatches.slice(0, cap);

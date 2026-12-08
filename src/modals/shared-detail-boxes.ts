@@ -33,6 +33,7 @@ import {
 } from "../ui/brand-assets";
 import { setSvgMarkup } from "../ui/svg-markup";
 import { registerCardSwipeNav } from "../ui/card-swipe-nav";
+import { formatCount } from "../core/number-format";
 
 // What the pieces of a detail window's draw() share (audit 2026-11-15, lot 5). draw() is split into drawXxx methods; what used to be `let`s of one big
 // closure and is read or re-assigned from another place (a click handler, an async callback) lives here, one object per draw(): condition/language are
@@ -816,7 +817,7 @@ export function renderCardNavHeader<T>(
 	if (currentIndex !== -1) {
 		navTitle.createDiv({
 			cls: "mtg-card-detail-nav-count",
-			text: `Card ${currentIndex + 1} of ${cards.length}`,
+			text: `Card ${formatCount(currentIndex + 1)} of ${formatCount(cards.length)}`,
 		});
 	}
 	addArrow("next");

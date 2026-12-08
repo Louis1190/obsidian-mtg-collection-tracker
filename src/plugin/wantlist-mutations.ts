@@ -1,6 +1,9 @@
 import {
 	Finish,
 	WantlistCard,
+	pictureKey,
+	copyMarkKey,
+	NO_COPY_MARK,
 } from "../core/card-model";
 import {
 	ScryfallCard,
@@ -16,6 +19,7 @@ import {
 import { finishToWant } from "../core/set-missing";
 import { slotOf } from "../core/set-progress";
 import type MTGCollectionPlugin from "../plugin";
+import { cardColors, cardManaCost } from "../core/card-faces";
 
 /* -------------------------------------------------------------------------- */
 /*  My Wantlists: card + wantlist mutations. Split out of plugin.ts on
@@ -31,17 +35,18 @@ export function getOrCreateWantlistByName(this: MTGCollectionPlugin, name: strin
 export function changeWantlistCardPrinting(this: MTGCollectionPlugin, rowId: string, scry: ScryfallCard) {
 	const card = this.settings.wantlist.find((c) => c.id === rowId);
 	if (!card) return;
+	const from = { scryfallId: card.scryfallId, finish: card.finish };
 	card.scryfallId = scry.id;
 	card.name = scry.name;
 	card.setCode = scry.set;
 	card.setName = scry.set_name;
 	card.collectorNumber = scry.collector_number;
 	card.rarity = scry.rarity;
-	card.manaCost = scry.mana_cost ?? "";
+	card.manaCost = cardManaCost(scry) ?? "";
 	card.manaValue = scry.cmc ?? 0;
 	card.typeLine = scry.type_line;
 	card.artist = scry.artist ?? "";
-	card.colors = scry.colors ?? [];
+	card.colors = cardColors(scry);
 	card.keywords = scry.keywords ?? [];
 	card.releasedAt = scry.released_at ?? "";
 	card.imageUrl = getImageUrl(scry);
@@ -57,6 +62,10 @@ export function changeWantlistCardPrinting(this: MTGCollectionPlugin, rowId: str
 	card.frameEffects = scry.frame_effects ?? [];
 	card.oracleText = buildCardTextInfo(scry).oracleText;
 	card.dateModified = Date.now();
+	this.followPriceAlerts("below", [{ from, row: card }]);
+	// A cover follows its copy to the new printing: so does the picture kept for it.
+	const wantlist = this.settings.wantlists.find((w) => w.id === card.listId);
+	if (wantlist?.coverCardId === card.id) wantlist.coverPicture = pictureKey(card);
 	void this.saveSettings();
 }
 
@@ -85,11 +94,11 @@ export function addCardToWantlist(this: MTGCollectionPlugin, card: ScryfallCard,
 			setName: card.set_name,
 			collectorNumber: card.collector_number,
 			rarity: card.rarity,
-			manaCost: card.mana_cost ?? "",
+			manaCost: cardManaCost(card) ?? "",
 			manaValue: card.cmc ?? 0,
 			typeLine: card.type_line,
 			artist: card.artist ?? "",
-			colors: card.colors ?? [],
+			colors: cardColors(card),
 			keywords: card.keywords ?? [],
 			releasedAt: card.released_at ?? "",
 			imageUrl: getImageUrl(card),
@@ -197,8 +206,10 @@ export function undoAddToWantlist(this: MTGCollectionPlugin,
 export function setWantlistCardFinish(this: MTGCollectionPlugin, rowId: string, finish: Finish) {
 	const card = this.settings.wantlist.find((c) => c.id === rowId);
 	if (!card) return;
+	const from = { scryfallId: card.scryfallId, finish: card.finish };
 	card.finish = finish;
 	card.dateModified = Date.now();
+	this.followPriceAlerts("below", [{ from, row: card }]);
 	void this.saveSettings();
 }
 
@@ -227,6 +238,7 @@ export function deleteWantlist(this: MTGCollectionPlugin, wantlistId: string) {
 	if (wantlist?.isInbox) return;
 	this.settings.wantlists = this.settings.wantlists.filter((w) => w.id !== wantlistId);
 	this.settings.wantlist = this.settings.wantlist.filter((c) => c.listId !== wantlistId);
+	this.dropListAlerts("below", [wantlistId]);
 	void this.saveSettings();
 }
 
@@ -240,12 +252,15 @@ export function clearWantlist(this: MTGCollectionPlugin, wantlistId: string) {
 }
 
 // Same principle as setListCoverCard (collection-mutations.ts), on the wantlist side
-// — see Wantlist.coverCardId/resolveCoverImage (core/price.ts).
+// — see Wantlist.coverCardId/resolveCover (core/price.ts).
 
 export function setWantlistCoverCard(this: MTGCollectionPlugin, wantlistId: string, cardId: string | undefined) {
 	const wantlist = this.settings.wantlists.find((w) => w.id === wantlistId);
 	if (!wantlist) return;
 	wantlist.coverCardId = cardId;
+	const card = this.settings.wantlist.find((c) => c.id === cardId);
+	if (!cardId) delete wantlist.coverPicture;
+	else if (card) wantlist.coverPicture = pictureKey(card);
 	void this.saveSettings();
 }
 
@@ -267,6 +282,7 @@ export function bulkDeleteWantlists(this: MTGCollectionPlugin, wantlistIds: stri
 	const idSet = new Set(wantlistIds.filter((id) => id !== inboxId));
 	this.settings.wantlists = this.settings.wantlists.filter((w) => !idSet.has(w.id));
 	this.settings.wantlist = this.settings.wantlist.filter((c) => !idSet.has(c.listId));
+	this.dropListAlerts("below", [...idSet]);
 	void this.saveSettings();
 }
 
@@ -338,6 +354,8 @@ export function mergeWantlists(this: MTGCollectionPlugin, wantlistIds: string[],
 		if (idSet.has(c.listId)) c.listId = newWantlist.id;
 	});
 	this.settings.wantlists = this.settings.wantlists.filter((w) => !idSet.has(w.id));
+	// See mergeLists (collection-mutations.ts).
+	this.dropListAlerts("below", [...idSet]);
 	this.findWantlistDuplicateGroups()
 		.filter((g) => g[0].listId === newWantlist.id)
 		.forEach((g) => this.mergeWantlistDuplicateGroup(g));
@@ -412,7 +430,8 @@ export function copyWantlistCardToList(this: MTGCollectionPlugin, cardId: string
 			c.listId === targetListId &&
 			c.finish === card.finish &&
 			c.language === "" &&
-			c.condition === ""
+			c.condition === "" &&
+			copyMarkKey(c) === NO_COPY_MARK
 	);
 	if (existing) {
 		existing.count += card.count;
@@ -469,12 +488,16 @@ export function bulkRemoveWantlistCards(this: MTGCollectionPlugin, ids: string[]
 export function bulkSetWantlistCardFinish(this: MTGCollectionPlugin, ids: string[], finish: Finish) {
 	const idSet = new Set(ids);
 	const now = Date.now();
+	const changes: Parameters<MTGCollectionPlugin["followPriceAlerts"]>[1][number][] = [];
 	this.settings.wantlist.forEach((c) => {
 		if (idSet.has(c.id)) {
+			changes.push({ from: { scryfallId: c.scryfallId, finish: c.finish }, row: c });
 			c.finish = finish;
 			c.dateModified = now;
 		}
 	});
+	// After the whole change: an alert stays behind while any row still has the old finish.
+	this.followPriceAlerts("below", changes);
 	void this.saveSettings();
 }
 
@@ -574,7 +597,8 @@ export function moveWantlistCardToCollectionNoSave(this: MTGCollectionPlugin,
 			c.listId === targetListId &&
 			c.finish === card.finish &&
 			c.language === language &&
-			c.condition === condition
+			c.condition === condition &&
+			copyMarkKey(c) === NO_COPY_MARK
 	);
 	if (existing) {
 		existing.count += card.count;
@@ -618,6 +642,7 @@ export function moveWantlistCardToCollectionNoSave(this: MTGCollectionPlugin,
 		});
 	}
 	this.settings.wantlist = this.settings.wantlist.filter((c) => c.id !== wantlistCardId);
+	this.dropAcquiredPriceAlert(card);
 }
 
 /* ------------------------------- Decks -------------------------------- */

@@ -1,8 +1,9 @@
-import { CollectionCard, WantlistCard, Finish, GradingCompany } from "./card-model";
+import { CollectionCard, WantlistCard, Finish, GradingCompany, CopyMark } from "./card-model";
 import { GroupByOption, SortByOption, CardViewMode, primaryType } from "./card-sorting";
 import { detectDeckCardFunction } from "./deck-function";
 import type { PriceCurrency } from "./price";
 import type { ValuePoint } from "./value-history";
+import type { StoredPriceAlert } from "./price-alerts";
 import type { CardImageMode, CardNameMode } from "./printed-name";
 import type { CardbaseMoverPeriod, CardbaseVendor } from "../api/cardbase";
 
@@ -43,10 +44,13 @@ export interface CollectionList {
 	isInbox?: boolean;
 	// Cover image chosen manually (ListSettingsModal, "Cover image") — the
 	// id of a CollectionCard of THIS list. Absent by default (automatic choice,
-	// see pickCoverImage/groupByList in price.ts, core/); silently ignored if the
-	// targeted card has since been deleted/moved, rather than keeping a dead
-	// reference — see resolveCoverImage.
+	// see pickCover/groupByList in price.ts, core/). Once the targeted card has
+	// been deleted/moved, another one showing coverPicture stands in; with none,
+	// the choice is silently ignored — see findCoverCard/resolveCover.
 	coverCardId?: string;
+	// The picture of that card (`pictureKey`, card-model.ts), kept so that another copy showing it can stand in once the
+	// chosen one is removed or moved. Written with coverCardId; absent on a cover chosen before it existed.
+	coverPicture?: string;
 	// See ListIcon above. Absent by default (no pictogram).
 	listIcon?: ListIcon;
 	// The set this list collects, chosen when it is created or in its settings. Absent by default. It limits nothing:
@@ -67,9 +71,11 @@ export interface Wantlist {
 	isInbox?: boolean;
 	// Same field/same reasoning as CollectionList.coverCardId above, on the
 	// wantlist side (WantlistSettingsModal, "Cover image") — the id of
-	// a WantlistCard of THIS wantlist. See resolveCoverImage/groupByWantlist
+	// a WantlistCard of THIS wantlist. See resolveCover/groupByWantlist
 	// (price.ts).
 	coverCardId?: string;
+	// Same as CollectionList.coverPicture above.
+	coverPicture?: string;
 	// See ListIcon above. Same field/same reasoning as
 	// CollectionList.listIcon, on the wantlist side (WantlistSettingsModal,
 	// "Icon").
@@ -77,6 +83,12 @@ export interface Wantlist {
 }
 
 export type DeckCardCategory = "mainboard" | "sideboard" | "maybeboard";
+
+// "auto" = whatever Obsidian is set to (the plugin's behaviour until the setting existed); the two others force the plugin's views and windows.
+export type ColorSchemeSetting = "auto" | "light" | "dark";
+// A ready-made set of colours for the plugin's views and windows, on top of the scheme ("default" = none: Obsidian's own palette). The list of themes is
+// COLOR_THEMES in src/ui/color-scheme.ts; the CSS of each one is a block of styles.css.
+export type ColorThemeSetting = "default" | "grimoire" | "midnight" | "emerald" | "crimson" | "graphite" | "amethyst";
 
 export interface DeckCard {
 	scryfallId: string;
@@ -244,7 +256,7 @@ export function getDeckCardLanguage(card: DeckCard): string {
 // Collection) and WantlistCard (My Wantlists) satisfy it, no need to
 // duplicate addCollectionCardToDeck/addWantlistCardToDeck for each source
 // card shape.
-export interface DeckSourceCard {
+export interface DeckSourceCard extends CopyMark {
 	scryfallId: string;
 	name: string;
 	setCode: string;
@@ -307,7 +319,8 @@ export interface Deck {
 	// ListSettingsModal — see CollectionList.coverCardId/listIcon above for
 	// the full reasoning, transposed as is). coverCardId identifies a DeckCard
 	// by scryfallId rather than by id: DeckCard has no id field of its own
-	// (see above), unlike CollectionCard.
+	// (see above), unlike CollectionCard. No coverPicture here: the id names a
+	// printing, which changeDeckCardPrinting follows.
 	coverCardId?: string;
 	deckIcon?: ListIcon;
 }
@@ -355,10 +368,20 @@ export interface MTGCollectionSettings {
 	// Adding a card from a photo (src/recognition/, src/recognition/ui/card-scan.ts) — beta, ON by default (2026-11-18). Per device (DEVICE_LOCAL_KEYS): the
 	// engine runs on the device that takes the photo and holds ~80 MB while it works, so turning it on for the phone must not turn it on elsewhere.
 	cardRecognitionEnabled: boolean;
+	// The look of the plugin's own views and windows on THIS device (DEVICE_LOCAL_KEYS): Obsidian's, or Light / Dark forced. src/ui/color-scheme.ts.
+	colorScheme: ColorSchemeSetting;
+	// The named colour theme of those views and windows on THIS device (DEVICE_LOCAL_KEYS). src/ui/color-scheme.ts.
+	colorTheme: ColorThemeSetting;
 	accentColor: string;
 	suggestionCountThreshold: number;
 	priceRefreshIntervalHours: number;
+	// The latest price refresh made by ANY device (synchronised, the newest wins). Nothing decides when to refresh from it:
+	// a device never receives the prices that go with it. Read to date the first point of the value history, and by versions
+	// from before `lastDevicePriceRefresh`.
 	lastPriceRefresh: number;
+	// When THIS device last refreshed its own prices (DEVICE_LOCAL_KEYS): what the automatic refresh, the cooldown of
+	// "Refresh prices now" and the date shown in the settings go by. 0 = never.
+	lastDevicePriceRefresh: number;
 	priceCurrency: PriceCurrency;
 	// Which name a copy in another language shows in the lists, rows and detail title: "english" (the default;
 	// exports always write the English name) or the name printed on the copy (core/printed-name.ts).
@@ -379,7 +402,12 @@ export interface MTGCollectionSettings {
 	// AUTO_BACKUP_FILE_PREFIX — a manual backup dropped in the same folder is
 	// never affected).
 	autoBackupIntervalHours: number;
+	// The latest automatic backup made by ANY device (synchronised, the newest wins). Nothing decides when to back up
+	// from it: the file it speaks of may never reach this vault. Read by versions from before `lastDeviceAutoBackup`.
 	lastAutoBackup: number;
+	// When THIS device last wrote an automatic backup (DEVICE_LOCAL_KEYS), next to what its backup folder holds
+	// (lastBackupHere, plugin/backup.ts). 0 = never.
+	lastDeviceAutoBackup: number;
 	autoBackupFolder: string;
 	autoBackupKeepCount: number;
 	listGridSortBy: "name" | "dateCreated" | "cardCount" | "price";
@@ -434,6 +462,10 @@ export interface MTGCollectionSettings {
 	// shared by reference among all instances would be mutated by mistake; it is created by the first point recorded
 	// (plugin/value-history.ts) and every reader goes through `readValuePoints`, which accepts anything.
 	valueHistory?: ValuePoint[];
+	// The target prices the person set on cards and on the totals of lists (core/price-alerts.ts), synchronised like the cards
+	// (settings-merge.ts, COLLECTIONS.priceAlerts). NOT in DEFAULT_SETTINGS either, for the same reason; read through
+	// `readPriceAlerts`, and NEVER `delete` it to clear it, leave `[]` (a missing collection invents no deletion).
+	priceAlerts?: StoredPriceAlert[];
 	// Optional synchronization through a private GitHub repository
 	// (src/plugin/github-sync.ts), in addition to Syncthing. Specific to each device
 	// (core/device-settings.ts): the access token, for its part, is NEVER in these settings
@@ -463,16 +495,20 @@ export const DEFAULT_SETTINGS: MTGCollectionSettings = {
 	navCollapsed: false,
 	hideObsidianMobileBars: true,
 	cardRecognitionEnabled: true,
+	colorScheme: "auto",
+	colorTheme: "default",
 	accentColor: "",
 	suggestionCountThreshold: 5000,
 	priceRefreshIntervalHours: 24,
 	lastPriceRefresh: 0,
+	lastDevicePriceRefresh: 0,
 	priceCurrency: "usd",
 	cardNameMode: "english",
 	cardImageMode: "english",
 	cardbaseApiKey: "",
 	autoBackupIntervalHours: 168,
 	lastAutoBackup: 0,
+	lastDeviceAutoBackup: 0,
 	autoBackupFolder: "MTG Backups",
 	autoBackupKeepCount: 7,
 	listGridSortBy: "name",
