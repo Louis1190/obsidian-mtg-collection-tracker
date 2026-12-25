@@ -669,7 +669,8 @@ export function renderStorePricesBox(host: DetailBoxHost, panel: HTMLElement, ca
 
 export function renderCopiesInListsBox(
 	panel: HTMLElement,
-	active: Omit<CopyTile, "onClick">,
+	// null for a card that is not a row of any section (the market trends preview): the other copies alone.
+	active: Omit<CopyTile, "onClick"> | null,
 	others: CopyTile[],
 	onActiveMeta: (meta: HTMLElement) => void
 ) {
@@ -687,7 +688,7 @@ export function renderCopiesInListsBox(
 	// down): a single "page" (3 tiles, cf. mtg-copies-in-lists-tile
 	// flex-basis) remains possible even with no duplicate at all, hence the
 	// +1.
-	const hasOnePage = others.length + 1 <= 3;
+	const hasOnePage = others.length + (active ? 1 : 0) <= 3;
 	leftArrow.toggleClass("is-disabled", hasOnePage);
 	rightArrow.toggleClass("is-disabled", hasOnePage);
 	leftArrow.addEventListener("click", () => track.scrollBy({ left: -track.clientWidth, behavior: "smooth" }));
@@ -735,7 +736,7 @@ export function renderCopiesInListsBox(
 		}
 	};
 
-	buildTile(active, true);
+	if (active) buildTile(active, true);
 	others.forEach((other) => buildTile(other, false, other.onClick));
 }
 

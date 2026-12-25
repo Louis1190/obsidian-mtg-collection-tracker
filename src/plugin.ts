@@ -26,6 +26,8 @@ import { MTGCollectionSettingTab } from "./setting-tab";
 import { MTGCollectionView } from "./view";
 import { HIDE_BARS_CLASS } from "./view/mobile-bars";
 import * as scryfallCache from "./plugin/scryfall-cache";
+import * as bracket from "./plugin/bracket";
+import type { BracketLists, SpellbookCombo } from "./core/bracket";
 import * as setSizes from "./plugin/set-sizes";
 import * as setCards from "./plugin/set-cards";
 import type { SetSizes } from "./core/set-progress";
@@ -141,6 +143,20 @@ export default class MTGCollectionPlugin extends Plugin {
 	// (and persisted) (never a transient failure), same logic as setIconCache/setIconInFlight.
 	legalitiesCache: Map<string, Record<string, string>> = new Map();
 	legalitiesInFlight: Map<string, Promise<Record<string, string> | null>> = new Map();
+	// What a deck's bracket is read from (plugin/bracket.ts): the three lists of cards with their fetch date, the combos of
+	// each list of cards asked about, and what the deck tiles and headers show.
+	bracketLists: bracket.StoredBracketLists | null = null;
+	bracketListsInFlight: Promise<BracketLists | null> | null = null;
+	bracketListsRetryAt = 0;
+	bracketCombos: Map<string, bracket.StoredCombos> = new Map();
+	bracketCombosLoad: Promise<void> | null = null;
+	bracketCombosInFlight: Map<string, Promise<SpellbookCombo[] | null>> = new Map();
+	spellbookQueue: Promise<unknown> = Promise.resolve();
+	spellbookGapMs = bracket.SPELLBOOK_GAP_MS;
+	shownBrackets: Map<string, bracket.ShownBracket> = new Map();
+	bracketJobs: Map<string, bracket.BracketJob> = new Map();
+	bracketAsked: Set<string> = new Set();
+	spellbookPausedUntil = 0;
 	// Timestamp (Date.now()) of the last SUCCESSFUL fetch per id — distinct
 	// from legalitiesCache itself: the displayed value remains the cached one
 	// even once expired (a week-old legality is very probably still correct,
@@ -467,6 +483,7 @@ export default class MTGCollectionPlugin extends Plugin {
 		this.stopPrintedNameLookups();
 		this.stopSetCardLookups();
 		this.stopPriceTrendLookups();
+		this.stopBracketLookups();
 		// What the card recognition holds in memory (a worker of ~80 MB while it runs; nothing where the feature does not exist) ends with the plugin.
 		stopCardRecognition(this);
 		// Belt and braces with the view's register() (src/view/mobile-bars.ts): a class left on
@@ -652,6 +669,8 @@ export default class MTGCollectionPlugin extends Plugin {
 	getPriceHistoryShard = priceHistoryCache.getPriceHistoryShard;
 	getOwnPriceHistory = priceHistoryCache.getOwnPriceHistory;
 	getOwnManaPoolPrice = priceHistoryCache.getOwnManaPoolPrice;
+	peekPriceSummary = priceTrend.peekPriceSummary;
+	loadPriceSummary = priceTrend.loadPriceSummary;
 	peekPriceTrend = priceTrend.peekPriceTrend;
 	loadPriceTrend = priceTrend.loadPriceTrend;
 	stopPriceTrendLookups = priceTrend.stopPriceTrendLookups;
@@ -681,6 +700,12 @@ export default class MTGCollectionPlugin extends Plugin {
 	listAlertsOverview = priceAlerts.listAlertsOverview;
 	listAlertCover = priceAlerts.listAlertCover;
 	dropListAlerts = priceAlerts.dropListAlerts;
+	getBracketLists = bracket.getBracketLists;
+	getDeckCombos = bracket.getDeckCombos;
+	getBracketReport = bracket.getBracketReport;
+	peekDeckBracket = bracket.peekDeckBracket;
+	loadDeckBracket = bracket.loadDeckBracket;
+	stopBracketLookups = bracket.stopBracketLookups;
 	watchListTotals = priceAlerts.watchListTotals;
 	announcePriceAlerts = priceAlerts.announcePriceAlerts;
 
@@ -823,6 +848,7 @@ export default class MTGCollectionPlugin extends Plugin {
 	changeDeckCardPrinting = deckMutations.changeDeckCardPrinting;
 	createDeck = deckMutations.createDeck;
 	setDeckFormat = deckMutations.setDeckFormat;
+	setDeckDeclaredBracket = deckMutations.setDeckDeclaredBracket;
 	clearDeck = deckMutations.clearDeck;
 	setDeckCoverCard = deckMutations.setDeckCoverCard;
 	setDeckIcon = deckMutations.setDeckIcon;

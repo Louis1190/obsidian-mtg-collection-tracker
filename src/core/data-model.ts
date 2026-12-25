@@ -323,6 +323,10 @@ export interface Deck {
 	// printing, which changeDeckCardPrinting follows.
 	coverCardId?: string;
 	deckIcon?: ListIcon;
+	// The bracket (1 to 5) its owner says a Commander deck is, set in DeckSettingsModal. Absent = "Automatic": the tile and
+	// header show the lowest bracket the cards allow (core/bracket.ts). Read only through readDeclaredBracket, which
+	// refuses anything else: the value may come from another device, or from a newer version.
+	declaredBracket?: number;
 }
 
 // Search filter saved from "Add cards" ("Save filter" button, see

@@ -59,6 +59,43 @@ describe("creating, copying and deleting decks", () => {
 		expect(saves(p)).toBe(0);
 	});
 
+	it("setDeckDeclaredBracket keeps a whole number from 1 to 5, removes the key for Automatic, and ignores the rest", () => {
+		const p = plugin([deck("d1"), deck("d2")]);
+		p.setDeckDeclaredBracket("d1", 3);
+		expect(p.settings.decks[0].declaredBracket).toBe(3);
+		expect(p.settings.decks[1]).not.toHaveProperty("declaredBracket");
+		expect(saves(p)).toBe(1);
+		// The same value again writes nothing.
+		p.setDeckDeclaredBracket("d1", 3);
+		expect(saves(p)).toBe(1);
+		p.setDeckDeclaredBracket("d1", 1);
+		expect(p.settings.decks[0].declaredBracket).toBe(1);
+		// Automatic: the key goes, it is not left undefined.
+		p.setDeckDeclaredBracket("d1", undefined);
+		expect(p.settings.decks[0]).not.toHaveProperty("declaredBracket");
+		const before = saves(p);
+		p.setDeckDeclaredBracket("d1", undefined);
+		p.setDeckDeclaredBracket("d1", 9);
+		p.setDeckDeclaredBracket("d1", 2.5);
+		p.setDeckDeclaredBracket("nope", 3);
+		expect(saves(p)).toBe(before);
+		expect(p.settings.decks[0]).not.toHaveProperty("declaredBracket");
+	});
+
+	it("an out-of-range value removes a bracket already chosen, as Automatic does", () => {
+		const p = plugin([deck("d1", [], { declaredBracket: 4 })]);
+		p.setDeckDeclaredBracket("d1", 0);
+		expect(p.settings.decks[0]).not.toHaveProperty("declaredBracket");
+	});
+
+	it("copyDeck takes the chosen bracket over, and writes none for an Automatic deck", () => {
+		const p = plugin([deck("d1", [], { declaredBracket: 4 }), deck("d2")]);
+		expect(p.copyDeck("d1").declaredBracket).toBe(4);
+		expect(p.copyDeck("d2")).not.toHaveProperty("declaredBracket");
+		const bad = plugin([deck("d1", [], { declaredBracket: 12 })]);
+		expect(bad.copyDeck("d1")).not.toHaveProperty("declaredBracket");
+	});
+
 	it("setDeckFormat, setDeckCoverCard, setDeckIcon, renameDeck change one deck; an unknown deck is ignored", () => {
 		const p = plugin([deck("d1"), deck("d2")]);
 		p.setDeckFormat("d1", "modern");

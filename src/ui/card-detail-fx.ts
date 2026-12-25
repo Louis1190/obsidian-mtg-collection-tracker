@@ -5,6 +5,8 @@ import { CardbaseDayChange, CardbaseFinish, CardbasePriceHistory, CardbasePriceP
 import { UsdEurRate, convertUsdEur } from "../api/frankfurter";
 import { CardTextFace } from "../api/scryfall";
 import { setSvgMarkup } from "./svg-markup";
+import { smoothCurvePath } from "../core/smooth-curve";
+import { createChartDot, placeChartDot } from "./chart-parts";
 import { groupThousands } from "../core/number-format";
 import { usesFullScreenCardWindow } from "./card-window-layout";
 
@@ -40,6 +42,8 @@ export function moveNavHeaderBelowArt(contentEl: HTMLElement, panel: HTMLElement
 // asks for both whenever an art_crop is shown alone (see CARD_COPYRIGHT_LINE). A double-faced card shows the illustrator of the face
 // on display, so the flip button calls `showFace`; a back face with no artist of its own keeps the front's.
 export interface ArtCredit {
+	// For a window that draws before it knows the artist.
+	setFrontArtist(artist: string | undefined): void;
 	setBackArtist(artist: string | undefined): void;
 	showFace(flipped: boolean): void;
 }
@@ -48,12 +52,19 @@ export function renderArtCredit(layout: HTMLElement, frontArtist: string | undef
 	const el = layout.createDiv({ cls: "mtg-card-detail-art-credit" });
 	const artistLine = el.createDiv({ cls: "mtg-card-detail-art-credit-artist" });
 	el.createDiv({ cls: "mtg-card-detail-art-credit-copyright", text: CARD_COPYRIGHT_LINE });
+	let front = frontArtist;
 	let backArtist: string | undefined;
+	let onBack = false;
 	const showFace = (flipped: boolean) => {
-		artistLine.setText(formatArtistCredit(flipped && backArtist ? backArtist : frontArtist));
+		onBack = flipped;
+		artistLine.setText(formatArtistCredit(flipped && backArtist ? backArtist : front));
 	};
 	showFace(false);
 	return {
+		setFrontArtist: (artist) => {
+			front = artist;
+			showFace(onBack);
+		},
 		setBackArtist: (artist) => {
 			backArtist = artist;
 		},
@@ -846,13 +857,7 @@ export function renderPriceHistoryChart(
 		// that filter ever changed without updating these maps.
 		const color = PRICE_HISTORY_VENDOR_COLORS[s.vendor] ?? "var(--text-muted)";
 		const toY = axisFor(s.currency).toY;
-		const d = s.points
-			.map((p, i) => {
-				const x = toX(new Date(`${p.date}T00:00:00Z`).getTime());
-				const y = toY(p.price);
-				return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
-			})
-			.join(" ");
+		const d = smoothCurvePath(s.points.map((p) => ({ x: toX(new Date(`${p.date}T00:00:00Z`).getTime()), y: toY(p.price) })));
 		const last = s.points[s.points.length - 1];
 		const lastX = toX(new Date(`${last.date}T00:00:00Z`).getTime());
 		const lastY = toY(last.price);
@@ -885,11 +890,11 @@ export function renderPriceHistoryChart(
 	yLabelsLeft.createSpan({ text: formatChartPrice(0, primaryAxis.currency) });
 
 	const plot = chartRow.createDiv({ cls: "mtg-price-history-plot" });
-	// Everything STATIC (grid, curves, end point) is built as a string then injected via setSvgMarkup
-	// (ui/svg-markup.ts) — same convention as all the other SVGs of this plugin. The interactive
-	// cursor (vertical line + hovered points) is added ON TOP afterwards through the DOM API (see
-	// setupPriceHistoryCrosshair), since it must be updated continuously on mousemove without
-	// rebuilding the whole chart on every frame.
+	// Everything STATIC (grid, curves) is built as a string then injected via setSvgMarkup
+	// (ui/svg-markup.ts) — same convention as all the other SVGs of this plugin. The end points and
+	// the interactive cursor (vertical line + hovered points) are added ON TOP afterwards through the
+	// DOM API (see createChartDot and setupPriceHistoryCrosshair), since the cursor must be updated
+	// continuously on mousemove without rebuilding the whole chart on every frame.
 	setSvgMarkup(plot, `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">` +
 		// Horizontal grid (0 / middle / max) — one and the same triplet of lines
 		// serves as a reference for BOTH axes at once (each goes from its own 0 to
@@ -909,11 +914,11 @@ export function renderPriceHistoryChart(
 					// legend/tooltip.
 					`<path d="${p.d}" fill="none" stroke="${p.color}" stroke-width="2"${
 						p.converted ? ' stroke-dasharray="4,3"' : ""
-					} vector-effect="non-scaling-stroke" />` +
-					`<circle cx="${p.lastX.toFixed(1)}" cy="${p.lastY.toFixed(1)}" r="2.5" fill="${p.color}" />`
+					} stroke-linejoin="round" vector-effect="non-scaling-stroke" />`
 			)
 			.join("") +
 		`</svg>`);
+	for (const p of drawn) placeChartDot(createChartDot(plot, p.color), p.lastX / W, p.lastY / H);
 
 	// Optional right column — only if a secondary currency really has data for
 	// this card (see secondaryAxis above), not an empty axis displayed by
@@ -995,11 +1000,8 @@ function setupPriceHistoryCrosshair(
 	svgEl.appendChild(crosshairLine);
 
 	const crosshairDots = drawn.map((s) => {
-		const dot = svgEl.ownerDocument.createElementNS(svgNS, "circle");
-		dot.setAttribute("r", "3");
-		dot.setAttribute("fill", s.color);
+		const dot = createChartDot(plot, s.color, "is-cursor");
 		dot.addClass("mtg-hidden");
-		svgEl.appendChild(dot);
 		return dot;
 	});
 
@@ -1031,8 +1033,7 @@ function setupPriceHistoryCrosshair(
 			const point = s.points.find((p) => new Date(`${p.date}T00:00:00Z`).getTime() === nearest);
 			const dot = crosshairDots[i];
 			if (point) {
-				dot.setAttribute("cx", String(x));
-				dot.setAttribute("cy", String(s.toY(point.price)));
+				placeChartDot(dot, x / W, s.toY(point.price) / H);
 				dot.removeClass("mtg-hidden");
 				lines.push(
 					`${PRICE_HISTORY_VENDOR_LABELS[s.vendor] ?? s.vendor}: ${formatChartPrice(point.price, s.currency)}${

@@ -34,10 +34,12 @@ const searchMock = vi.mocked(searchScryfall);
 const fetchMock = vi.mocked(fetchScryfallCollection);
 const sleepMock = vi.mocked(sleep);
 
-// "By name" resolution of Scryfall's search: the ids it knows by (lower-cased) name; any other name finds nothing.
+// "By name" resolution of Scryfall's search: the ids it knows by (lower-cased) name; any other name finds nothing. Like
+// the importers, it takes the exact-name form only (`!"…"`): a plain word search finds nothing here.
+const asked = (query: string) => /^!"(.*)"$/.exec(query)?.[1];
 function searchKnows(byName: Record<string, string>) {
 	searchMock.mockImplementation(async (name: string) => {
-		const id = byName[name.toLowerCase()];
+		const id = byName[asked(name)?.toLowerCase() ?? ""];
 		return { cards: id ? [scry(id)] : [], hasMore: false, totalCards: id ? 1 : 0 };
 	});
 }
@@ -104,7 +106,7 @@ describe("decklist pasted into a deck (importDecklistToDeck)", () => {
 		scryfallKnows(["s-ring", "s-bolt"]);
 		const p = plugin();
 		await p.importDecklistToDeck("d1", "1 Sol Ring (C21) 263\n4 Lightning Bolt", progress());
-		expect(searchMock.mock.calls.map((c) => [c[0], c[1], c[2]])).toEqual([["Sol Ring", "c21", "263"], ["Lightning Bolt", "", ""]]);
+		expect(searchMock.mock.calls.map((c) => [c[0], c[1], c[2]])).toEqual([['!"Sol Ring"', "c21", "263"], ['!"Lightning Bolt"', "", ""]]);
 	});
 
 	it("reports a line Scryfall does not know as unresolved (with its text), and does not count it", async () => {
@@ -130,7 +132,7 @@ describe("decklist pasted into a deck (importDecklistToDeck)", () => {
 		let calls = 0;
 		searchMock.mockImplementation(async (name: string) => {
 			calls++;
-			if (name === "Lightning Bolt") {
+			if (asked(name) === "Lightning Bolt") {
 				if (calls === 1) throw new Error("429");
 				return { cards: [scry("s-bolt")], hasMore: false, totalCards: 1 };
 			}
@@ -461,7 +463,7 @@ describe("CSV into a collection (importCsv)", () => {
 		const p = plugin();
 		const r = await p.importCsv(`${header}\n1,Bolt,lea,161,,,,\n1,Not A Card,xxx,1,,,,`, progress(), "lA");
 		expect(r).toEqual({ added: 1, updated: 0, skipped: 1 });
-		expect(searchMock.mock.calls.map((c) => [c[0], c[1], c[2]])).toEqual([["Bolt", "lea", "161"], ["Not A Card", "xxx", "1"]]);
+		expect(searchMock.mock.calls.map((c) => [c[0], c[1], c[2]])).toEqual([['!"Bolt"', "lea", "161"], ['!"Not A Card"', "xxx", "1"]]);
 		expect(p.settings.collection).toHaveLength(1);
 	});
 
@@ -822,7 +824,21 @@ describe("the lists and the dates a CSV file names", () => {
 			scryfallKnows(["s1"]);
 			const p = plugin();
 			await p.importCsv("Name,Scryfall ID,Date Added\nBolt,s1,2026-05-27", progress(), "lA");
-			expect(p.settings.collection[0].dateAdded).toBe(Date.UTC(2026, 4, 27));
+			expect(p.settings.collection[0].dateAdded).toBe(local(2026, 5, 27));
+		});
+
+		// The release is built in UTC, where the two readings of a day give the same instant: the zone is set here.
+		it("keeps a day without a time on that day west of Greenwich", async () => {
+			vi.stubEnv("TZ", "America/New_York");
+			try {
+				expect(new Date(2026, 4, 27).getTimezoneOffset()).toBe(240);
+				scryfallKnows(["s1"]);
+				const p = plugin();
+				await p.importCsv("Name,Scryfall ID,Creation Date\nBolt,s1,2026-05-27", progress(), "lA");
+				expect(new Date(p.settings.collection[0].dateAdded).getDate()).toBe(27);
+			} finally {
+				vi.unstubAllEnvs();
+			}
 		});
 
 		it("uses the moment of the import when the cell is empty, is not a date, is from before Magic, and caps a future date at it", async () => {
@@ -925,5 +941,93 @@ describe("a Scryfall id column holding something else", () => {
 		await p.importCsv(csv(id.toUpperCase()), progress(), "lA");
 		expect(p.settings.collection.map((c: Obj) => c.scryfallId)).toEqual([id]);
 		expect(searchMock).not.toHaveBeenCalled();
+	});
+});
+
+// A plain search for "Opt" answered with "Ornithopter", newest first, and the importers took the first answer (until
+// 2026-12-12).
+describe("the card a file names", () => {
+	const header = "Quantity,Name";
+
+	it.each([
+		["a decklist into a deck", (p: TestPlugin) => p.importDecklistToDeck("d1", "1 Opt", progress())],
+		["a decklist into a list", (p: TestPlugin) => p.importDecklistToList("lA", "1 Opt", progress())],
+		["a decklist into a wantlist", (p: TestPlugin) => p.importDecklistToWantlist("wA", "1 Opt", progress())],
+		["a CSV into a list", (p: TestPlugin) => p.importCsv(`${header}\n1,Opt`, progress(), "lA")],
+		["a CSV into a wantlist", (p: TestPlugin) => p.importWantlistCsv(`${header}\n1,Opt`, progress(), "wA")],
+		["a CSV into a deck", (p: TestPlugin) => p.importDeckCsv("d1", `${header}\n1,Opt`, progress())],
+	])("is asked for by its exact name: %s", async (_what, run) => {
+		await run(plugin());
+		expect(searchMock.mock.calls.map((c) => c[0])).toEqual(['!"Opt"']);
+	});
+
+	it("drops the quotes of a name, which would end the search's own", async () => {
+		await plugin().importDecklistToList("lA", '1 Kongming, "Sleeping Dragon"', progress());
+		expect(searchMock.mock.calls[0][0]).toBe('!"Kongming, Sleeping Dragon"');
+	});
+
+	const answers = (cards: ScryfallCard[]) => searchMock.mockResolvedValue({ cards, hasMore: false, totalCards: cards.length });
+
+	it("takes the card of that very name before a reversible printing of it", async () => {
+		answers([scry("s-rev", { name: "Island // Island" }), scry("s-isl", { name: "Island" })]);
+		scryfallKnows(["s-rev", "s-isl"]);
+		const p = plugin();
+		await p.importDecklistToList("lA", "1 island", progress());
+		expect(p.settings.collection.map((c: Obj) => c.scryfallId)).toEqual(["s-isl"]);
+	});
+
+	it("takes Scryfall's answer when its name is not the one written (a front face, a flavor name)", async () => {
+		answers([scry("s-z", { name: "Zilortha, Strength Incarnate" })]);
+		scryfallKnows(["s-z"]);
+		const p = plugin();
+		await p.importDecklistToList("lA", "1 Godzilla, King of the Monsters", progress());
+		expect(p.settings.collection.map((c: Obj) => c.scryfallId)).toEqual(["s-z"]);
+	});
+
+	// Scryfall answers newest first, and the newest can be of a set that is not out yet ("20 Forest" took one of April
+	// 2027, on 2026-12-13, and had no price) or one that exists online only.
+	it("takes the newest printing that can be held: not one still to come, not an online-only one", async () => {
+		vi.setSystemTime(new Date(2026, 11, 13, 12));
+		answers([
+			scry("s-next", { name: "Island", released_at: "2027-04-09" }),
+			scry("s-arena", { name: "Island", released_at: "2026-12-01", digital: true }),
+			scry("s-isl", { name: "Island", released_at: "2026-11-13" }),
+		]);
+		scryfallKnows(["s-next", "s-arena", "s-isl"]);
+		const p = plugin();
+		await p.importDecklistToList("lA", "20 Island", progress());
+		expect(p.settings.collection.map((c: Obj) => c.scryfallId)).toEqual(["s-isl"]);
+	});
+});
+
+describe("the foil and etched marks of a decklist", () => {
+	const names = { "lightning bolt": "s-bolt" };
+	const text = "1 Lightning Bolt *F*\n2 Lightning Bolt\n4 Lightning Bolt *E*";
+	const byFinish = (rows: Obj[]) => rows.map((c) => [c.finish, c.count]);
+
+	it("go to a row of that finish in a list, beside the regular one", async () => {
+		searchKnows(names);
+		scryfallKnows(["s-bolt"]);
+		const p = plugin({ collection: [colCard({ id: "foil", scryfallId: "s-bolt", listId: "lA", finish: "foiled", language: "", condition: "", count: 5 })] });
+		const r = await p.importDecklistToList("lA", text, progress());
+		expect(r).toMatchObject({ added: 2, updated: 1 });
+		expect(byFinish(p.settings.collection)).toEqual([["foiled", 6], ["regular", 2], ["etched", 4]]);
+	});
+
+	it("do the same in a wantlist", async () => {
+		searchKnows(names);
+		scryfallKnows(["s-bolt"]);
+		const p = plugin();
+		await p.importDecklistToWantlist("wA", text, progress());
+		expect(byFinish(p.settings.wantlist)).toEqual([["foiled", 1], ["regular", 2], ["etched", 4]]);
+	});
+
+	it("give a new deck card its finish; a deck keeps one row a card, so a card already there keeps its own", async () => {
+		searchKnows(names);
+		scryfallKnows(["s-bolt"]);
+		const p = plugin();
+		await p.importDecklistToDeck("d1", "1 Lightning Bolt *F*", progress());
+		await p.importDecklistToDeck("d1", "2 Lightning Bolt", progress());
+		expect(byFinish(deckCards(p))).toEqual([["foiled", 3]]);
 	});
 });

@@ -26,6 +26,7 @@ import {
 } from "../core/data-model";
 import type MTGCollectionPlugin from "../plugin";
 import { cardColors, cardManaCost } from "../core/card-faces";
+import { readDeclaredBracket } from "../core/bracket";
 
 /* -------------------------------------------------------------------------- */
 /*  My Decks: card + deck mutations. Split out of plugin.ts on 2026-09-10.  */
@@ -135,6 +136,22 @@ export function setDeckFormat(this: MTGCollectionPlugin, deckId: string, format:
 	void this.saveSettings();
 }
 
+// The bracket the owner says a Commander deck is (1 to 5), or none to go back to "Automatic" (the lowest one its cards allow).
+// Anything else than a whole number from 1 to 5 counts as none; the key is removed rather than left undefined.
+export function setDeckDeclaredBracket(this: MTGCollectionPlugin, deckId: string, bracket: number | undefined) {
+	const deck = this.settings.decks.find((d) => d.id === deckId);
+	if (!deck) return;
+	const chosen = readDeclaredBracket(bracket);
+	if (chosen === null) {
+		if (!("declaredBracket" in deck)) return;
+		delete deck.declaredBracket;
+	} else {
+		if (deck.declaredBracket === chosen) return;
+		deck.declaredBracket = chosen;
+	}
+	void this.saveSettings();
+}
+
 // Empties a deck (removes all its cards) without deleting it — same
 // reasoning/pairing with deleteDeck as clearList/deleteList on the list
 // side (see clearList, collection-mutations.ts).
@@ -203,6 +220,9 @@ export function copyDeck(this: MTGCollectionPlugin, deckId: string): Deck {
 		// cards AND format, just duplicated (see Deck.format).
 		format: source?.format,
 	};
+	// Its bracket too: the same deck, duplicated. The key is only written when there is one.
+	const declared = readDeclaredBracket(source?.declaredBracket);
+	if (declared !== null) newDeck.declaredBracket = declared;
 	this.settings.decks.push(newDeck);
 	void this.saveSettings();
 	return newDeck;

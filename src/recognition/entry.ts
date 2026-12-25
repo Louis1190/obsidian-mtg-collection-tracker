@@ -4,9 +4,9 @@
 import type { CardRecognitionEntry } from "../card-recognition-types";
 import { watchWebcam } from "./availability";
 import { FINGERPRINT_BASE_URL as CONFIGURED_BASE_URL } from "./fingerprint/config";
-import { stopSharedCardRecognition } from "./shared";
+import { stopSharedCardRecognition, useDownloadedNames } from "./shared";
 import { AddCardsScan } from "./ui/add-cards-scan";
-import { stopFingerprintBase } from "./ui/fingerprint-base";
+import { fingerprintBaseOf, stopFingerprintBase } from "./ui/fingerprint-base";
 import { cardRecognitionSettingRows as rows } from "./ui/setting-rows";
 
 export const createAddCardsScan: CardRecognitionEntry["createAddCardsScan"] = (host) => new AddCardsScan(host);
@@ -17,6 +17,8 @@ export const cardRecognitionSettingRows: CardRecognitionEntry["cardRecognitionSe
 // runs the stop when the plugin unloads.
 export const startCardRecognition: CardRecognitionEntry["startCardRecognition"] = (plugin) => {
 	plugin.register(watchWebcam());
+	// the list of card names that comes with the base of fingerprints: only read, from the plugin's folder, when a photo's title is
+	useDownloadedNames((after) => fingerprintBaseOf(plugin).names(after));
 };
 
 // The card reader (beta, a worker holding ~80 MB while it runs) and the base of fingerprints end with the plugin, or when the setting goes off.

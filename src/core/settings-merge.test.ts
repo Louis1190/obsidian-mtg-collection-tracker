@@ -7,6 +7,8 @@ import {
 	snapshotKeys,
 	snapshotScalars,
 	recordScalarStamps,
+	recordEntityStamps,
+	snapshotEntityPrints,
 	settingsEqual,
 	recordTombstones,
 	TOMBSTONE_TTL_MS,
@@ -248,6 +250,39 @@ describe("mergeSettings — entity contents", () => {
 		const local = settings({ decks: [{ id: "D", name: "Renamed", format: "", cards: [] }] });
 		const remote = settings({ decks: [{ id: "D", name: "Old", format: "commander", cards: [] }] });
 		expect(run(base, local, remote).merged.decks[0]).toMatchObject({ name: "Renamed", format: "commander" });
+	});
+
+	it("a deck's chosen bracket travels like its other settings, and so does going back to Automatic", () => {
+		const base = settings({ decks: [{ id: "D", name: "D", format: "commander", cards: [] }] });
+		const chosen = settings({ decks: [{ id: "D", name: "D", format: "commander", declaredBracket: 4, cards: [], dateModified: 200 }] });
+		// Chosen on one device, untouched on the other: it arrives, whichever device merges.
+		expect(run(base, base, chosen).merged.decks[0]).toMatchObject({ declaredBracket: 4 });
+		expect(run(base, chosen, base).merged.decks[0]).toMatchObject({ declaredBracket: 4 });
+		// Two devices that disagree: the later choice wins, as for the deck's other settings.
+		const later = settings({ decks: [{ id: "D", name: "D", format: "commander", declaredBracket: 2, cards: [], dateModified: 300 }] });
+		expect(run(base, chosen, later).merged.decks[0].declaredBracket).toBe(2);
+		expect(run(base, later, chosen).merged.decks[0].declaredBracket).toBe(2);
+		// Automatic again, later on the other device: the key is gone everywhere, not brought back by the older copy.
+		const automatic = settings({ decks: [{ id: "D", name: "D", format: "commander", cards: [], dateModified: 400 }] });
+		expect(run(chosen, chosen, automatic).merged.decks[0]).not.toHaveProperty("declaredBracket");
+		expect(run(chosen, automatic, chosen).merged.decks[0]).not.toHaveProperty("declaredBracket");
+	});
+
+	it("a deck is stamped at save time when its bracket is chosen, changed or cleared (the key leaving counts as a change)", () => {
+		const deck: Obj = { id: "D", name: "D", format: "commander", cards: [], dateModified: 100 };
+		const s = settings({ decks: [deck] });
+		let prints = snapshotEntityPrints(s);
+		expect(recordEntityStamps(s, prints, 200)).toBe(0);
+		deck.declaredBracket = 4;
+		expect(recordEntityStamps(s, prints, 300)).toBe(1);
+		expect(deck.dateModified).toBe(300);
+		prints = snapshotEntityPrints(s);
+		deck.declaredBracket = 2;
+		expect(recordEntityStamps(s, prints, 400)).toBe(1);
+		prints = snapshotEntityPrints(s);
+		delete deck.declaredBracket;
+		expect(recordEntityStamps(s, prints, 500)).toBe(1);
+		expect(deck.dateModified).toBe(500);
 	});
 
 	it("on a real conflict the most recent dateModified wins", () => {

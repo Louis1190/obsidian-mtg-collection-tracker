@@ -4476,12 +4476,28 @@
    .mtg-tile-menu-btn/.mtg-set-tile-select-indicator higher up in this
    file, as a rectangular badge rather than round since it contains several
    icons side by side. */
+/* The colour symbols of a deck tile and, beside them, a Commander deck's bracket: two pills of the same height. */
+.mtg-deck-tile-marks {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4em;
+	margin-top: 0.4em;
+}
+
+.mtg-deck-tile-bracket {
+	padding: 4px 6px;
+	background: rgba(0, 0, 0, 0.45);
+	border-radius: 6px;
+	color: rgba(255, 255, 255, 0.85);
+	font-size: 0.75em;
+	line-height: 14px;
+}
+
 .mtg-deck-tile-colors {
 	display: flex;
 	align-items: center;
 	gap: 0.3em;
 	width: fit-content;
-	margin-top: 0.4em;
 	padding: 0.25em 0.4em;
 	background: rgba(0, 0, 0, 0.45);
 	border-radius: 6px;
@@ -8861,6 +8877,11 @@ body.is-phone {
 	color: var(--text-muted);
 }
 
+/* An inline SVG sits on the text baseline and leaves room for descenders under it: the symbol would ride above the middle. */
+.mtg-card-detail-set-badge svg {
+	display: block;
+}
+
 /* "Boxes" system of the info panel: a full-width box for the set (icon /
    name / code+number), then a row of boxes for the quantity and the finish
    — rather than classic label/value rows, to group them visually as
@@ -8914,6 +8935,11 @@ body.is-phone {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+/* No "View all versions" under the name (the market movers' preview): the name takes both rows, or it sits above the middle. */
+.mtg-card-detail-set-box-one-line .mtg-card-detail-set-box-name {
+	grid-row: 1 / 3;
 }
 
 .mtg-card-detail-set-box-versions {
@@ -9737,6 +9763,20 @@ body.is-phone {
 		text-overflow: ellipsis;
 	}
 
+	/* Here the code takes the second row: the name keeps to the first. With no third line, two rows: the symbol would give
+	   an empty third one some height, and push the text above the middle. */
+	.mtg-card-detail-set-box-one-line {
+		grid-template-rows: auto auto;
+	}
+
+	.mtg-card-detail-set-box-one-line .mtg-card-detail-set-badge {
+		grid-row: 1 / 3;
+	}
+
+	.mtg-card-detail-set-box-one-line .mtg-card-detail-set-box-name {
+		grid-row: 1;
+	}
+
 	/* One line each: three rows are all the box's fixed height holds. */
 	.mtg-card-detail-set-box-versions {
 		grid-row: 3;
@@ -9882,12 +9922,14 @@ body.is-phone {
    MTGSearchModal.loadMoreResults) — 4th compound selector, same reasoning.
    .mtg-card-row-price-unit ("Price" column of the My Decks table, waiting
    for MTGCollectionPlugin.bulkFetchDeckCardPrices, see buildDeckRow) — 5th
-   compound selector, same reasoning again. */
+   compound selector, same reasoning again. .mtg-bracket-body (the bracket of
+   a Commander deck, ui/bracket-box.ts) is the 6th. */
 .mtg-store-price-col-value.mtg-loading-dots,
 .mtg-card-description-text.mtg-loading-dots,
 .mtg-filter-legality-loading-dots.mtg-loading-dots,
 .mtg-search-load-more-dots.mtg-loading-dots,
-.mtg-card-row-price-unit.mtg-loading-dots {
+.mtg-card-row-price-unit.mtg-loading-dots,
+.mtg-bracket-body.mtg-loading-dots {
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -9899,7 +9941,8 @@ body.is-phone {
 .mtg-card-description-text.mtg-loading-dots span,
 .mtg-filter-legality-loading-dots.mtg-loading-dots span,
 .mtg-search-load-more-dots.mtg-loading-dots span,
-.mtg-card-row-price-unit.mtg-loading-dots span {
+.mtg-card-row-price-unit.mtg-loading-dots span,
+.mtg-bracket-body.mtg-loading-dots span {
 	width: 0.32em;
 	height: 0.32em;
 	border-radius: 50%;
@@ -9910,14 +9953,16 @@ body.is-phone {
 .mtg-store-price-col-value.mtg-loading-dots span:nth-child(2),
 .mtg-card-description-text.mtg-loading-dots span:nth-child(2),
 .mtg-filter-legality-loading-dots.mtg-loading-dots span:nth-child(2),
-.mtg-card-row-price-unit.mtg-loading-dots span:nth-child(2) {
+.mtg-card-row-price-unit.mtg-loading-dots span:nth-child(2),
+.mtg-bracket-body.mtg-loading-dots span:nth-child(2) {
 	animation-delay: 0.15s;
 }
 
 .mtg-store-price-col-value.mtg-loading-dots span:nth-child(3),
 .mtg-card-description-text.mtg-loading-dots span:nth-child(3),
 .mtg-filter-legality-loading-dots.mtg-loading-dots span:nth-child(3),
-.mtg-card-row-price-unit.mtg-loading-dots span:nth-child(3) {
+.mtg-card-row-price-unit.mtg-loading-dots span:nth-child(3),
+.mtg-bracket-body.mtg-loading-dots span:nth-child(3) {
 	animation-delay: 0.3s;
 }
 
@@ -12108,6 +12153,62 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	margin-bottom: 0.75em;
 }
 
+/* The "Bracket" block of a Commander deck (ui/bracket-box.ts). It grows by script when its answer comes, hence the
+   overflow. */
+.mtg-bracket-body {
+	overflow: hidden;
+	overflow-wrap: anywhere;
+}
+
+.mtg-bracket-headline {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0 0.6em;
+}
+
+.mtg-bracket-floor {
+	font-size: 1.6em;
+	font-weight: 700;
+}
+
+.mtg-bracket-name {
+	color: var(--text-muted);
+}
+
+.mtg-bracket-row {
+	margin-top: 0.75em;
+}
+
+.mtg-bracket-label {
+	font-weight: 600;
+	font-size: 0.85em;
+}
+
+.mtg-bracket-combo {
+	margin-top: 0.35em;
+}
+
+.mtg-bracket-note {
+	color: var(--text-muted);
+	font-size: 0.85em;
+}
+
+.mtg-bracket-body > .mtg-bracket-note {
+	margin-top: 0.75em;
+}
+
+.mtg-bracket-link {
+	display: inline-block;
+	margin-top: 0.35em;
+	font-size: 0.85em;
+}
+
+/* The bracket on a deck's tile and header (view/deck-render.ts): its place is held, unseen, while it is read. */
+.mtg-deck-bracket.is-loading {
+	visibility: hidden;
+}
+
 .mtg-deck-stats-empty {
 	color: var(--text-muted);
 	font-size: 0.85em;
@@ -12473,10 +12574,13 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 }
 
 .mtg-home-block {
+	--mtg-home-block-stripe: 3px;
 	background: var(--background-secondary);
 	border: 1px solid color-mix(in srgb, var(--text-normal) 12%, transparent);
+	border-top: var(--mtg-home-block-stripe) solid var(--mtg-accent, var(--interactive-accent));
 	border-radius: 10px;
 	padding: calc(1em - 1px);
+	padding-top: calc(1em - var(--mtg-home-block-stripe));
 	display: flex;
 	flex-direction: column;
 	gap: 0.7em;
@@ -12554,6 +12658,11 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	.is-tablet .mtg-home-section.mtg-home-section-wide-blocks .mtg-home-grid {
 		grid-template-columns: minmax(0, 1fr);
 	}
+
+	/* One column: "Your movers" takes one row like the others (its two-row span is for two columns). */
+	.is-tablet .mtg-home-section.mtg-home-section-wide-blocks .mtg-home-grid > .mtg-home-own-movers-tall {
+		grid-row: auto;
+	}
 }
 
 /* -- Overview blocks --
@@ -12622,6 +12731,12 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	.mtg-home-section-equal .mtg-home-grid.mtg-home-halves {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		grid-auto-rows: auto;
+	}
+
+	/* "Your movers" with four rows or more (renderHomeOwnMovers) is about as tall as "Collection value" and "Top value"
+	   together: it stands beside both, rather than stretching the curve's block to its height. */
+	.mtg-home-section-equal .mtg-home-grid.mtg-home-halves > .mtg-home-own-movers-tall {
+		grid-row: span 2;
 	}
 
 	/* Room for two columns again (a phone in landscape): the grid is back, no dots. */
@@ -12720,6 +12835,7 @@ body:not(.is-phone) .mtg-search-chip-bar-container .mtg-filter-chip-row {
 	--mtg-block-accent: var(--mtg-accent, var(--interactive-accent));
 	background: var(--mtg-block-accent);
 	border-color: color-mix(in srgb, var(--mtg-on-accent, var(--text-on-accent)) 14%, transparent);
+	--mtg-home-block-stripe: 1px;
 	color: var(--mtg-on-accent, var(--text-on-accent));
 }
 
@@ -13969,6 +14085,46 @@ body,
 	}
 }
 
+/* Home's "Your movers" (renderHomeOwnMovers): the Rises / Falls tabs, then the two lists in ONE grid cell. The hidden list
+   keeps its place, so the block is as tall as the longer list whichever tab is shown; a short fade between the two. The rows
+   are those of Market trends (.mtg-home-trends-row). */
+.mtg-home-own-movers-tabs {
+	width: fit-content;
+	margin-bottom: 0.8em;
+}
+
+/* Same touch-screen padding fix as the Collection value tabs (Obsidian's own button padding beats the pill's). */
+.is-mobile .mtg-home-block .mtg-home-own-movers-tabs .mtg-home-trends-period-btn {
+	padding-left: 0.9em;
+	padding-right: 0.9em;
+}
+
+.mtg-home-own-movers-stack {
+	display: grid;
+}
+
+.mtg-home-own-movers-list {
+	grid-area: 1 / 1;
+	display: flex;
+	flex-direction: column;
+	gap: 0.5em;
+	min-width: 0;
+	transition: opacity 0.15s ease, visibility 0.15s;
+}
+
+/* pointer-events: visibility only turns hidden at the END of its fade, and the outgoing list lies on top of the other for
+   those 0.15 s: a quick tap after a tab change opened a card of the list being left. */
+.mtg-home-own-movers-list:not(.is-active) {
+	visibility: hidden;
+	opacity: 0;
+	pointer-events: none;
+}
+
+.mtg-home-own-movers-none {
+	font-size: 0.8em;
+	color: var(--text-muted);
+}
+
 .mtg-home-value-empty,
 .mtg-home-value-note {
 	font-size: 0.7em;
@@ -14043,76 +14199,47 @@ body,
 	color: var(--text-muted);
 }
 
-/* -- CardPreviewModal (2026-09-23) --
-   Read-only card preview opened by a non-owned Market Trends row (see
-   home-render.ts's own click-handler comment for why this exists instead
-   of forcing an unowned card through CardDetailModal). Deliberately
-   narrower/plainer than the 3 real detail modals: no Cover Flow/tilt/foil
-   effects, no Store Prices/Price History boxes, no editable fields — a
-   single scrollable column, sized closer to GradingModal/NewDeckModal than
-   the 85vw detail modals. .mtg-card-description-* (header/type/mana-cost/
-   text/stats/face) are reused as-is from CardDetailModal's own "Card Text"
-   box — those classes style themselves independently of their usual
-   .mtg-card-detail-box ancestor (only the OUTER box's own padding/gap is
-   that compound class's own doing), so mtg-card-preview-text-box just
-   needs to provide the same flex-column + gap shape here. */
-.mtg-card-preview-modal {
-	width: min(420px, 90vw);
-	max-height: 85vh;
-	overflow-y: auto;
-}
-
-.mtg-card-preview-image-wrap {
-	max-width: 240px;
-	margin: 0 auto 1em;
-}
-
-/* aspect-ratio 488/680: the fixed size of Scryfall's "normal" images (same
-   value as .mtg-card-detail-image elsewhere in this file) — avoids a layout
-   jump during loading rather than a simple height: auto. */
-.mtg-card-preview-image {
-	display: block;
-	width: 100%;
-	aspect-ratio: 488 / 680;
-	object-fit: cover;
-	border-radius: 4.5%;
-}
-
-.mtg-card-preview-image.mtg-no-image {
-	background: var(--background-modifier-border);
-}
-
-.mtg-card-preview-name {
-	margin: 0 0 0.2em;
-	text-align: center;
-}
-
-.mtg-card-preview-set {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	gap: 0.4em;
-	font-size: 0.85em;
-	color: var(--text-muted);
-	margin-bottom: 1em;
-	text-align: center;
-}
-
-.mtg-card-preview-rarity {
-	font-weight: 700;
-	text-transform: capitalize;
-}
-
-.mtg-card-preview-text-box {
-	display: flex;
+/* The preview of a market mover that is not owned (card-preview-modal.ts) takes the card detail windows' frame and boxes.
+   Its two own boxes are as tall as what they hold, unlike the fixed-height ones beside them. */
+.mtg-card-detail-box.mtg-card-preview-price-box {
+	flex: 1;
 	flex-direction: column;
+	align-items: stretch;
+	min-width: 0;
+	height: auto;
+	/* The same room as the store prices and price history boxes below. */
 	gap: 0.5em;
-	margin-bottom: 1em;
+	padding: 0.6em 0.75em 0.75em;
 }
 
-.mtg-card-preview-price-box {
-	border-top: 1px solid var(--background-modifier-border);
-	padding-top: 0.8em;
+/* The window's one action: as wide as the boxes. By its width, not by `flex`: under 560px the row is a column, where a
+   flex rule would act on its height. */
+.mtg-card-preview-modal .mtg-card-detail-actions button {
+	width: 100%;
+}
+
+.mtg-card-detail-box.mtg-card-preview-store-wait {
+	flex: 1;
+	flex-direction: column;
+	align-items: stretch;
+	height: auto;
+	min-height: 9em;
+	padding-bottom: 0.6em;
+}
+
+/* No arrows to walk through movers: the name takes their room too. */
+.mtg-card-preview-modal .mtg-card-detail-nav-header.mtg-card-detail-nav-header {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.mtg-card-preview-modal .mtg-card-detail-nav-header .mtg-tile-menu-btn.is-hidden {
+	display: none;
+}
+
+.mtg-card-preview-store-wait-body {
+	display: flex;
+	justify-content: center;
+	padding-top: 2em;
 }
 
 .mtg-card-preview-price-meta {
@@ -14185,6 +14312,27 @@ body,
 	left: var(--mtg-row-left);
 	width: var(--mtg-row-width);
 	z-index: 1;
+}
+
+/* A marker on a line chart (ui/chart-parts.ts): an HTML disc over the stretched drawing, so it stays round.
+   Its place and colour come from the script. The one under the pointer is larger, with a ring that keeps it
+   readable over the lines and over the colour under the collection's curve. */
+.mtg-chart-dot {
+	position: absolute;
+	left: var(--mtg-dot-x);
+	top: var(--mtg-dot-y);
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--mtg-dot-color);
+	transform: translate(-50%, -50%);
+	pointer-events: none;
+}
+
+.mtg-chart-dot.is-cursor {
+	width: 8px;
+	height: 8px;
+	box-shadow: 0 0 0 2px var(--background-primary);
 }
 
 /* Tooltip of the price chart: hidden by the base rule, shown during the hover. */

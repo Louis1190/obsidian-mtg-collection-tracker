@@ -4,50 +4,35 @@
 
 import Tesseract from "tesseract.js/dist/tesseract.esm.min.js";
 import { loadCatalogueText, loadEngineAssets } from "./assets";
-import { buildSetScopeIndex, catalogueIndex, namesOfRow, parseCatalogue, rowIndexByName, shortNameIndex, type CatalogueRow } from "./catalogue";
+import { buildSetScopeIndex, CatalogueChoice, namesOfRow, type CatalogueRow, type LoadedCatalogue, type NamesSource } from "./catalogue";
 import { CATALOGUE_SNAPSHOT } from "./catalogue-snapshot-info";
 import type { Quad } from "./card-finder";
-import type { NameIndex } from "./name-match";
 import { LazyOcr, OcrEngine } from "./ocr-engine";
 import type { PrintedInfo } from "./printed";
 import { findCornerCard, scanPhoto, type Photo, type RecognitionScanOptions, type ScanResult, type SetScope, type ShortcutCard } from "./scan";
 
-export interface LoadedCatalogue {
-	rows: CatalogueRow[];
-	index: NameIndex;
-	/** the same catalogue, only the names of 3 to 5 letters (read by their own reader) */
-	shortIndex: NameIndex;
-	/** the row of each card by its lower-cased English name (and by each face of a double name) */
-	rowByName: Map<string, number>;
-}
-
 export class CardRecognition {
 	private readonly ocr: LazyOcr;
-	private loaded: Promise<LoadedCatalogue> | null = null;
+	private readonly names = new CatalogueChoice({ date: CATALOGUE_SNAPSHOT.date, cards: CATALOGUE_SNAPSHOT.cards, languages: CATALOGUE_SNAPSHOT.languages, text: loadCatalogueText });
 
 	/** `idleMs`: how long the engine (about 80 MB) is kept after the last reading. */
 	constructor(idleMs = 60_000) {
 		this.ocr = new LazyOcr(async () => OcrEngine.start(await loadEngineAssets(), Tesseract.createWorker), idleMs);
 	}
 
-	/** The day of the names the snapshot holds (shown to the person: a card newer than that is not recognised). */
+	/** Where a list of names downloaded since the plugin was built is found (catalogue.ts `CatalogueChoice`). */
+	set namesSource(source: NamesSource | null) {
+		this.names.source = source;
+	}
+
+	/** The day of the names being read with (shown to the person: a card newer than that may not be recognised). */
 	get catalogueDate(): string {
-		return CATALOGUE_SNAPSHOT.date;
+		return this.names.date;
 	}
 
 	/** The catalogue, parsed and indexed on the first call (about 1 s on a phone, measured on a laptop at 0.7 s); a failure is not kept. */
 	catalogue(): Promise<LoadedCatalogue> {
-		if (!this.loaded) {
-			const p = (async () => {
-				const rows = parseCatalogue(await loadCatalogueText());
-				return { rows, index: catalogueIndex(rows, CATALOGUE_SNAPSHOT.languages), shortIndex: shortNameIndex(rows, CATALOGUE_SNAPSHOT.languages), rowByName: rowIndexByName(rows) };
-			})();
-			this.loaded = p;
-			p.catch(() => {
-				if (this.loaded === p) this.loaded = null;
-			});
-		}
-		return this.loaded;
+		return this.names.get();
 	}
 
 	/**
@@ -107,7 +92,7 @@ export class CardRecognition {
 
 	/** Ends the engine now (the window closed, the plugin unloads) and lets the catalogue go. */
 	async stop(): Promise<void> {
-		this.loaded = null;
+		this.names.drop();
 		await this.ocr.stop();
 	}
 }

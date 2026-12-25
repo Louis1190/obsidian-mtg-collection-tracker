@@ -46,6 +46,17 @@ describe("buildZip", () => {
 		expect(view.getUint16(6, true) & 0x0800).toBe(0x0800);
 	});
 
+	it("never writes two entries of one name", () => {
+		const zip = buildZip(["foils.csv", "Foils.csv", "foils-2.csv", "foils.csv", "README"].map((name) => ({ name, content: name })));
+		expect(parseStoredZip(zip).map((e) => [e.name, e.content])).toEqual([
+			["foils.csv", "foils.csv"],
+			["Foils-2.csv", "Foils.csv"],
+			["foils-2-2.csv", "foils-2.csv"],
+			["foils-3.csv", "foils.csv"],
+			["README", "README"],
+		]);
+	});
+
 	it("computes a known CRC-32 test vector correctly", () => {
 		// "The quick brown fox jumps over the lazy dog" → 0x414FA339, a well-known
 		// CRC-32 test vector.

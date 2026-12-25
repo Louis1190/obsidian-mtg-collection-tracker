@@ -43,6 +43,20 @@ const LOCAL_HEADER_FIXED_SIZE = 30;
 const CENTRAL_HEADER_FIXED_SIZE = 46;
 const END_OF_CENTRAL_DIR_SIZE = 22;
 
+// Two entries of one name would leave a single file once unpacked, the other one silently gone: the later one is
+// numbered. Compared without case, as Windows and macOS compare file names.
+function uniqueNames(names: readonly string[]): string[] {
+	const taken = new Set<string>();
+	return names.map((name) => {
+		const dot = name.lastIndexOf(".");
+		const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+		let unique = name;
+		for (let n = 2; taken.has(unique.toLowerCase()); n++) unique = `${stem}-${n}${extension}`;
+		taken.add(unique.toLowerCase());
+		return unique;
+	});
+}
+
 // Builds a "stored" ZIP from a list of text files — returns the archive's
 // raw bytes, to be wrapped in a Blob by the caller (see
 // MTGCollectionView.downloadZip). Each entry is UTF-8 encoded (name AND
@@ -55,8 +69,9 @@ export function buildZip(entries: ZipEntry[]): Uint8Array {
 	const encoder = new TextEncoder();
 	const now = dosDateTime(new Date());
 
-	const prepared = entries.map((entry) => {
-		const nameBytes = encoder.encode(entry.name);
+	const names = uniqueNames(entries.map((entry) => entry.name));
+	const prepared = entries.map((entry, i) => {
+		const nameBytes = encoder.encode(names[i]);
 		const contentBytes = encoder.encode(entry.content);
 		return { nameBytes, contentBytes, crc: crc32(contentBytes) };
 	});

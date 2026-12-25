@@ -1,4 +1,6 @@
 import {
+	formatDateAddedValue,
+	pickImportedPrinting,
 	Finish,
 	parseFinishValue,
 	parseLanguageValue,
@@ -49,6 +51,29 @@ function cell(row: string[], index: number): string {
 	return index === -1 ? "" : (row[index]?.trim() ?? "");
 }
 
+/*
+ * The card a line or a row of an imported file names. With a set AND a collector number, Scryfall's exact-printing
+ * endpoint answers. Otherwise the search asks for the card of EXACTLY that name (`!"…"`): a plain search returns every
+ * card whose name merely contains the words, newest first, so "Opt" brought back "Ornithopter" and "Fork" brought back
+ * "Thirst for Knowledge", silently. A name Scryfall does not know is reported, never guessed.
+ *
+ * A single retry after a short pause on a NETWORK/HTTP failure (429, 5xx, cut…). Real bug on a decklist of ~80 cards:
+ * two consecutive groups of a dozen lines came out "unresolved" (Island, Mountain…), a transient hiccup rather than
+ * cards not found: searchScryfall answers `cards: []`, not an exception, when there is no such card.
+ */
+async function findImportedCardId(name: string, setCode: string, collectorNumber: string): Promise<string | undefined> {
+	const exactName = `!"${name.replace(/"/g, "")}"`;
+	for (let attempt = 0; attempt < 2; attempt++) {
+		try {
+			const { cards } = await searchScryfall(exactName, setCode, collectorNumber);
+			return pickImportedPrinting(cards, name, formatDateAddedValue(Date.now()).slice(0, 10))?.id;
+		} catch {
+			if (attempt === 0) await sleep(300);
+		}
+	}
+	return undefined;
+}
+
 export async function importDecklistToDeck(this: MTGCollectionPlugin,
 	deckId: string,
 	text: string,
@@ -72,20 +97,7 @@ export async function importDecklistToDeck(this: MTGCollectionPlugin,
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
 		onProgress(`Resolving ${line.name} (${formatCount(i + 1)}/${formatCount(lines.length)})…`);
-		let scryfallId: string | undefined;
-		for (let attempt = 0; attempt < 2; attempt++) {
-			try {
-				const { cards: results } = await searchScryfall(
-					line.name,
-					line.setCode ?? "",
-					line.collectorNumber ?? ""
-				);
-				scryfallId = results[0]?.id;
-				break;
-			} catch {
-				if (attempt === 0) await sleep(300);
-			}
-		}
+		const scryfallId = await findImportedCardId(line.name, line.setCode ?? "", line.collectorNumber ?? "");
 		resolvedLines.push({ line, scryfallId });
 	}
 
@@ -144,6 +156,7 @@ export async function importDecklistToDeck(this: MTGCollectionPlugin,
 				colors: cardColors(scry),
 				keywords: scry.keywords ?? [],
 				count: line.quantity,
+				finish: line.finish,
 				dateAdded: now,
 				dateModified: now,
 				borderColor: scry.border_color ?? "",
@@ -302,15 +315,7 @@ export async function importDeckCsv(this: MTGCollectionPlugin,
 	for (let i = 0; i < toResolve.length; i++) {
 		const row = toResolve[i];
 		onProgress(`Resolving ${row.name} (${formatCount(i + 1)}/${formatCount(toResolve.length)})…`);
-		for (let attempt = 0; attempt < 2; attempt++) {
-			try {
-				const { cards: results } = await searchScryfall(row.name, row.setCode, row.number);
-				if (results.length > 0) row.scryfallId = results[0].id;
-				break;
-			} catch {
-				if (attempt === 0) await sleep(300);
-			}
-		}
+		row.scryfallId = await findImportedCardId(row.name, row.setCode, row.number);
 		await new Promise((res) => window.setTimeout(res, 100));
 	}
 
@@ -435,22 +440,7 @@ export async function importDecklistToList(this: MTGCollectionPlugin,
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
 		onProgress(`Resolving ${line.name} (${formatCount(i + 1)}/${formatCount(lines.length)})…`);
-		let scryfallId: string | undefined;
-		// A single retry after a short pause on a network/HTTP failure — same
-		// reasoning as importDecklistToDeck above.
-		for (let attempt = 0; attempt < 2; attempt++) {
-			try {
-				const { cards: results } = await searchScryfall(
-					line.name,
-					line.setCode ?? "",
-					line.collectorNumber ?? ""
-				);
-				scryfallId = results[0]?.id;
-				break;
-			} catch {
-				if (attempt === 0) await sleep(300);
-			}
-		}
+		const scryfallId = await findImportedCardId(line.name, line.setCode ?? "", line.collectorNumber ?? "");
 		resolvedLines.push({ line, scryfallId });
 	}
 
@@ -468,11 +458,12 @@ export async function importDecklistToList(this: MTGCollectionPlugin,
 	resolved.forEach(({ line, scryfallId }) => {
 		const scry = enrichMap.get(scryfallId!);
 		if (!scry) return;
+		const finish = line.finish ?? "regular";
 		const existing = this.settings.collection.find(
 			(c) =>
 				c.scryfallId === scry.id &&
 				c.listId === listId &&
-				c.finish === "regular" &&
+				c.finish === finish &&
 				c.language === "" &&
 				c.condition === "" &&
 				copyMarkKey(c) === NO_COPY_MARK
@@ -516,7 +507,7 @@ export async function importDecklistToList(this: MTGCollectionPlugin,
 				priceUsdEtched: scry.prices?.usd_etched ?? "",
 				priceEurEtched: scry.prices?.eur_etched ?? "",
 				count: line.quantity,
-				finish: "regular",
+				finish,
 				language: "",
 				condition: "",
 				listId,
@@ -569,22 +560,7 @@ export async function importDecklistToWantlist(this: MTGCollectionPlugin,
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
 		onProgress(`Resolving ${line.name} (${formatCount(i + 1)}/${formatCount(lines.length)})…`);
-		let scryfallId: string | undefined;
-		// A single retry after a short pause on a network/HTTP failure — same
-		// reasoning as importDecklistToList above.
-		for (let attempt = 0; attempt < 2; attempt++) {
-			try {
-				const { cards: results } = await searchScryfall(
-					line.name,
-					line.setCode ?? "",
-					line.collectorNumber ?? ""
-				);
-				scryfallId = results[0]?.id;
-				break;
-			} catch {
-				if (attempt === 0) await sleep(300);
-			}
-		}
+		const scryfallId = await findImportedCardId(line.name, line.setCode ?? "", line.collectorNumber ?? "");
 		resolvedLines.push({ line, scryfallId });
 	}
 
@@ -602,8 +578,9 @@ export async function importDecklistToWantlist(this: MTGCollectionPlugin,
 	resolved.forEach(({ line, scryfallId }) => {
 		const scry = enrichMap.get(scryfallId!);
 		if (!scry) return;
+		const finish = line.finish ?? "regular";
 		const existing = this.settings.wantlist.find(
-			(c) => c.scryfallId === scry.id && c.listId === wantlistId && c.finish === "regular"
+			(c) => c.scryfallId === scry.id && c.listId === wantlistId && c.finish === finish
 		);
 		if (existing) {
 			existing.count += line.quantity;
@@ -644,7 +621,7 @@ export async function importDecklistToWantlist(this: MTGCollectionPlugin,
 				priceUsdEtched: scry.prices?.usd_etched ?? "",
 				priceEurEtched: scry.prices?.eur_etched ?? "",
 				count: line.quantity,
-				finish: "regular",
+				finish,
 				listId: wantlistId,
 				dateAdded: now,
 				dateModified: now,
@@ -789,22 +766,7 @@ export async function importCsv(this: MTGCollectionPlugin,
 	for (let i = 0; i < toResolve.length; i++) {
 		const row = toResolve[i];
 		onProgress(`Resolving ${row.name} (${formatCount(i + 1)}/${formatCount(toResolve.length)})…`);
-		// A single retry after a short pause on a NETWORK/HTTP failure — same
-		// fix/reasoning as importDecklistToDeck further down (see its own comment
-		// for the real bug that motivated it, on a decklist import, but exactly
-		// the same latent flaw here: searchScryfall only throws on a real
-		// transient network/HTTP failure, never on a confirmed "no card found" —
-		// cards: [] — so nothing to lose by retrying once here).
-		for (let attempt = 0; attempt < 2; attempt++) {
-			try {
-				const { cards: results } = await searchScryfall(row.name, row.setCode, row.number);
-				if (results.length > 0) row.scryfallId = results[0].id;
-				break;
-			} catch {
-				if (attempt === 0) await sleep(300);
-				// otherwise unresolved card, it will be counted as "skipped"
-			}
-		}
+		row.scryfallId = await findImportedCardId(row.name, row.setCode, row.number);
 		await new Promise((res) => window.setTimeout(res, 100));
 	}
 
@@ -1001,16 +963,7 @@ export async function importWantlistCsv(this: MTGCollectionPlugin,
 	for (let i = 0; i < toResolve.length; i++) {
 		const row = toResolve[i];
 		onProgress(`Resolving ${row.name} (${formatCount(i + 1)}/${formatCount(toResolve.length)})…`);
-		for (let attempt = 0; attempt < 2; attempt++) {
-			try {
-				const { cards: results } = await searchScryfall(row.name, row.setCode, row.number);
-				if (results.length > 0) row.scryfallId = results[0].id;
-				break;
-			} catch {
-				if (attempt === 0) await sleep(300);
-				// otherwise unresolved card, it will be counted as "skipped"
-			}
-		}
+		row.scryfallId = await findImportedCardId(row.name, row.setCode, row.number);
 		await new Promise((res) => window.setTimeout(res, 100));
 	}
 

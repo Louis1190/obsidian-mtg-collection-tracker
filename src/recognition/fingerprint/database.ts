@@ -1,11 +1,11 @@
 // The downloaded base of fingerprints (one row per illustration of Scryfall's "Unique Artwork" file) and the scan that finds a photo's card in it. Pure: typed arrays, no network, no DOM.
 // PRIVATE like the rest of src/recognition/ (docs/history/card-recognition-fingerprint-plan.md).
 //
-// What the base holds is identifiers and vectors only, never Scryfall's names, sets or pictures: a row is an `illustration_id` (16 bytes) and the three descriptors of descriptors.ts quantised
+// What the base holds is identifiers and vectors only, never Scryfall's names, sets or pictures (the list of names the same site publishes is a file of its own, `NamesInfo`): a row is an `illustration_id` (16 bytes) and the three descriptors of descriptors.ts quantised
 // to 4 bits; the cards themselves are asked from Scryfall when the person looks at the result (api/scryfall.ts).
 //
 // Files (everything is gzipped on the site; the plugin gunzips with a size limit): `index.json` = { v: 1, date, n, m, shards } where `m` is the half range of each descriptor's quantisation (a
-// value x is stored as round((x + m) / 2m * 15), 0..15) and each shard is a run of rows `{ file, rows, sha256 }`. A shard, once gunzipped, is `rows * 16` bytes of ids, then one block per
+// value x is stored as round((x + m) / 2m * 15), 0..15) and each shard is a run of rows `{ file, rows, sha256 }`; an optional `names` = `{ file, date, rows, sha256 }` describes the list of card names. A shard, once gunzipped, is `rows * 16` bytes of ids, then one block per
 // descriptor in the order hog, tinylum, dct: `rows * dim` 4-bit values, row after row, two to a byte, the LOW nibble first, each block padded to a whole byte.
 //
 // The scan is the one measured on the real phone (docs/history/card-recognition-spike.md): the photo's card is straightened under two alignment hypotheses and described in both orientations
@@ -25,12 +25,37 @@ export interface ShardInfo {
 	rows: number;
 	sha256: string;
 }
+/** The list of card names the data job publishes next to the base (English and French, the columns of catalogue.ts): the title reader takes it over the one built into the plugin when it is newer. */
+export interface NamesInfo {
+	file: string;
+	/** the day of the card data the names come from */
+	date: string;
+	rows: number;
+	sha256: string;
+}
 export interface FingerprintIndex {
 	v: number;
 	date: string;
 	n: number;
 	m: Record<DescriptorName, number>;
 	shards: ShardInfo[];
+	/** absent: the site publishes no list (or one this plugin does not read); the base is as good without it */
+	names?: NamesInfo;
+}
+
+const BARE_FILE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const SHA_256 = /^[0-9a-f]{64}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** The description of a list of names, or null when it is not one this plugin reads. As strict as the shards: the file name is appended to an address. */
+export function parseNamesInfo(json: unknown): NamesInfo | null {
+	if (typeof json !== "object" || json === null) return null;
+	const { file, date, rows, sha256 } = json as Record<string, unknown>;
+	if (typeof file !== "string" || !BARE_FILE.test(file) || file.includes("..")) return null;
+	if (typeof date !== "string" || !DAY.test(date)) return null;
+	if (typeof rows !== "number" || !Number.isInteger(rows) || rows < 1 || rows > 200_000) return null;
+	if (typeof sha256 !== "string" || !SHA_256.test(sha256)) return null;
+	return { file, date, rows, sha256 };
 }
 
 /**
@@ -40,7 +65,7 @@ export interface FingerprintIndex {
 export function parseIndex(json: unknown): FingerprintIndex | null {
 	if (typeof json !== "object" || json === null) return null;
 	const o = json as Record<string, unknown>;
-	if (o.v !== INDEX_VERSION || typeof o.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(o.date)) return null;
+	if (o.v !== INDEX_VERSION || typeof o.date !== "string" || !DAY.test(o.date)) return null;
 	if (typeof o.n !== "number" || !Number.isInteger(o.n) || o.n < 1 || o.n > 200_000) return null;
 	const m = o.m as Record<string, unknown> | null;
 	if (typeof m !== "object" || m === null) return null;
@@ -56,14 +81,15 @@ export function parseIndex(json: unknown): FingerprintIndex | null {
 	for (const s of o.shards as unknown[]) {
 		if (typeof s !== "object" || s === null) return null;
 		const { file, rows: r, sha256 } = s as Record<string, unknown>;
-		if (typeof file !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(file) || file.includes("..")) return null;
+		if (typeof file !== "string" || !BARE_FILE.test(file) || file.includes("..")) return null;
 		if (typeof r !== "number" || !Number.isInteger(r) || r < 1 || r > 50_000) return null;
-		if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256)) return null;
+		if (typeof sha256 !== "string" || !SHA_256.test(sha256)) return null;
 		shards.push({ file, rows: r, sha256 });
 		rows += r;
 	}
 	if (rows !== o.n) return null;
-	return { v: INDEX_VERSION, date: o.date, n: o.n, m: ranges, shards };
+	const names = parseNamesInfo(o.names);
+	return { v: INDEX_VERSION, date: o.date, n: o.n, m: ranges, shards, ...(names ? { names } : {}) };
 }
 
 /**

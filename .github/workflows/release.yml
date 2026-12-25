@@ -44,6 +44,10 @@ jobs:
       - name: Build
         run: npm run build
 
+      # The tests above load the sources: this one loads the main.js just built, the file about to be released.
+      - name: Check that the built plugin starts
+        run: npm run test:bundle
+
       # Signed provenance of the three release files (Obsidian's plugin directory recommends it): anyone can check
       # with `gh attestation verify <file> --repo <owner>/<repository>` that it was built by THIS workflow,
       # from THIS repository. To be done BEFORE uploading: the attested files are the ones that get uploaded.

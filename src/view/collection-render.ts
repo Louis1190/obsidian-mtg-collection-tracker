@@ -9,6 +9,7 @@ import {
 	languagePickerOptions,
 	CONDITIONS,
 	getCondition,
+	formatDateAddedValue,
 } from "../core/card-model";
 import { addCoverCopyrightIfShown, addCoverCredit, COVER_ART_CLASS } from "../ui/cover-credit";
 import { openPickerMenu } from "../ui/picker-menu";
@@ -19,11 +20,11 @@ import {
 	phoneAwareViewMode,
 	TABLE_COLUMNS_COLLECTION,
 	LIST_GRID_SORT_OPTIONS,
-	GROUP_LABEL_HEX,
 	CardGroup,
 	RENDER_BATCH_SIZE,
 	sliceGroupsForRender,
 	groupAndSortWithTokensLast,
+	withRecentlyAdded,
 } from "../core/card-sorting";
 import {
 	cardMatchesTokens,
@@ -44,12 +45,24 @@ import {
 	CollectionList,
 } from "../core/data-model";
 import { formatCountTitle } from "../core/count-title";
+import { fileSlug } from "../core/file-slug";
 import { ZipEntry } from "../core/zip";
 import {
 	renderManaCostIcons,
-	setupPanelScrollFade,
 } from "../ui/card-detail-fx";
-import { renderBackButton, renderCardsCountTitle, renderDetailStats, renderPriceTrend, renderTokensCountTitle } from "./shared-render-helpers";
+import { renderCardsCountTitle, renderDetailStats, renderPriceTrend, renderTokensCountTitle } from "./shared-render-helpers";
+import {
+	createDetailScrollArea,
+	DetailSettings,
+	pruneRowCache,
+	renderDetailBanner,
+	renderDetailTitle,
+	renderDetailToolbar,
+	renderGroupHeader,
+	renderGroupRows,
+	renderSelectModeButton,
+	renderToolButton,
+} from "./detail-view";
 import { createBulkActionsBar, replaceInBulkBar } from "./bulk-actions-bar";
 import { setupPinnedCarousel } from "./pinned-carousel";
 import {
@@ -605,7 +618,7 @@ export function renderListGalleryBulkActionsBar(this: MTGCollectionView, contain
 					render: (el) => el.createSpan({ text: "One file per list (.zip)" }),
 					onSelect: () => {
 						const entries: ZipEntry[] = selectedGroups().map((g) => ({
-							name: `${g.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`,
+							name: `${fileSlug(g.name, "list")}.csv`,
 							content: this.buildListCsvString(g.cards),
 						}));
 						this.downloadZip(entries, "mtg-lists-selection.zip");
@@ -646,7 +659,7 @@ export function renderListGalleryBulkActionsBar(this: MTGCollectionView, contain
 					render: (el) => el.createSpan({ text: "One file per list (.zip)" }),
 					onSelect: () => {
 						const entries: ZipEntry[] = selectedGroups().map((g) => ({
-							name: `${g.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.txt`,
+							name: `${fileSlug(g.name, "list")}.txt`,
 							content: this.listGroupsToTxtLines([g]),
 						}));
 						this.downloadZip(entries, "mtg-lists-selection.zip");
@@ -746,25 +759,26 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 	this.bodyEl.addClass("mtg-collection-body-detail");
 	const stickyHeader = this.bodyEl.createDiv({ cls: "mtg-detail-sticky-header" });
 
-	// The back button and the title row now share ONE SINGLE
-	// container (.mtg-detail-header-banner, see styles.css for the full
-	// reasoning) — rebuilt here on every render() like the rest of this
-	// header, no second persistent sticky element to synchronize anymore (see
-	// the old collectionBackRow, removed). That is what allows a cover image
-	// (same source as the grid tile — groupByList/resolveCover,
-	// core/price.ts) that is truly SINGLE behind the button AND the title at
-	// once — one layer, not two to join together — when the list has an
-	// illustration.
-	const headerBanner = stickyHeader.createDiv({ cls: "mtg-detail-header-banner" });
-	if (group.cover.image) {
-		const bannerBg = headerBanner.createDiv({ cls: "mtg-detail-banner-bg" });
-		bannerBg.style.backgroundImage = `url("${group.cover.image}")`;
-		headerBanner.createDiv({ cls: "mtg-detail-banner-scrim" });
-		// The title and its stats sit on the dark scrim: `.mtg-scheme-light` has to know there is one (styles.css, `.has-cover`).
-		headerBanner.addClass("has-cover");
-	}
+	// The settings window opens from the title and from the "..." button; "All cards" has none.
+	const settings: DetailSettings | null = isVirtual
+		? null
+		: {
+				label: isInbox ? "Inbox settings" : "List settings",
+				open: () => {
+					if (isInbox) new InboxSettingsModal(this.app, this.plugin, this, group.id).open();
+					else new ListSettingsModal(this.app, this.plugin, this, group.id).open();
+				},
+		  };
+	renderListHeader.call(this, stickyHeader, group, settings);
+	const tools = renderListTools.call(this, stickyHeader, group, isVirtual, settings);
+	renderListCards.call(this, stickyHeader, group, isVirtual, tools);
+}
 
-	renderBackButton(headerBanner, "Back to lists", () => {
+// What an open list shows: one list, or all of them together ("All cards").
+type OpenList = Omit<ListGroup, "icon">;
+
+function renderListHeader(this: MTGCollectionView, stickyHeader: HTMLElement, group: OpenList, settings: DetailSettings | null) {
+	const titleInfo = renderDetailBanner(stickyHeader, group.cover.image, "Back to lists", () => {
 		this.openListId = null;
 		this.listCardFilterTokens = [];
 		this.listCardFilterDraft = "";
@@ -773,28 +787,7 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 		this.listBulkBarWasVisible = false;
 		this.render();
 	});
-
-	const titleRow = headerBanner.createDiv({ cls: "mtg-deck-title-row" });
-	const titleInfo = titleRow.createDiv({ cls: "mtg-title-info" });
-	// Opens the settings (ListSettingsModal/InboxSettingsModal) on clicking
-	// the title, instead of the original inline rename — explicitly requested,
-	// renaming remains accessible from this same window. openListSettings is
-	// reused further down by menuBtn (the "..." button) to avoid duplicating
-	// the construction of the modal. isVirtual ("All Cards") has no settings
-	// at all (no menuBtn either, see further down): title not clickable, as
-	// before.
-	const openListSettings = () => {
-		if (isInbox) new InboxSettingsModal(this.app, this.plugin, this, group.id).open();
-		else new ListSettingsModal(this.app, this.plugin, this, group.id).open();
-	};
-	if (!isVirtual) {
-		const nameRow = titleInfo.createDiv({ cls: "mtg-detail-title-row" });
-		nameRow.createEl("h3", { cls: "mtg-detail-title", text: group.name });
-		nameRow.setAttribute("title", isInbox ? "Inbox settings" : "List settings");
-		nameRow.addEventListener("click", openListSettings);
-	} else {
-		titleInfo.createEl("h3", { cls: "mtg-detail-title", text: group.name });
-	}
+	renderDetailTitle(titleInfo, group.name, settings);
 	const { countsLine, valueLine } = renderDetailStats(
 		titleInfo,
 		`${formatCount(group.cards.length)} unique · ${formatCount(group.totalQty)} cards`,
@@ -812,24 +805,17 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 			});
 		}
 	}
+}
 
-	// "+ Add cards"/"Select cards"/"..." used to live on the title row, just
-	// above — moved here, to the right of the search bar, to gain vertical
-	// height (explicitly requested, annotated screenshot in support).
-	// searchActionsRow (see styles.css) is the enclosing flex row; filterRow
-	// grows to take the remaining space, actionsRow keeps its own width.
-	// Everything under the title lives in ONE element, `toolsEl`: on a phone attachDetailTools (see
-	// view/detail-tools.ts) moves it to the top of the scrolling area, where it collapses while reading.
-	const toolsEl = stickyHeader.createDiv({ cls: "mtg-detail-tools" });
-	const searchActionsRow = toolsEl.createDiv({ cls: "mtg-detail-search-actions-row" });
-	const filterRow = searchActionsRow.createDiv({ cls: "mtg-collection-toolbar mtg-inline-filter-row" });
-	const actionsRow = searchActionsRow.createDiv({ cls: "mtg-detail-search-actions" });
-
-	const addBtn = actionsRow.createEl("button", {
-		text: "+ Add cards",
-		cls: "mtg-search-add-btn",
-	});
-	addBtn.addEventListener("click", () => {
+// The search bar, the buttons beside it, Group by / Sort by and the bulk bar. Returns what the cards below need.
+function renderListTools(
+	this: MTGCollectionView,
+	stickyHeader: HTMLElement,
+	group: OpenList,
+	isVirtual: boolean,
+	settings: DetailSettings | null
+) {
+	const { toolsEl, filterRow, actionsRow } = renderDetailToolbar(stickyHeader, () => {
 		if (isVirtual) {
 			this.openAddCollectionCardsModalWithListPicker();
 			return;
@@ -837,13 +823,7 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 		this.openAddCollectionCardsModal(group.id, group.name);
 	});
 
-	const selectModeBtn = actionsRow.createDiv({
-		cls: "mtg-tile-menu-btn mtg-tile-menu-btn-large",
-	});
-	if (this.listSelectMode) selectModeBtn.addClass("is-active");
-	setIcon(selectModeBtn, this.listSelectMode ? "x" : "square-mouse-pointer");
-	selectModeBtn.setAttribute("title", this.listSelectMode ? "Exit select mode" : "Select cards");
-	selectModeBtn.addEventListener("click", () => {
+	renderSelectModeButton(actionsRow, this.listSelectMode, () => {
 		this.listSelectMode = !this.listSelectMode;
 		if (!this.listSelectMode) {
 			this.selectedListCardIds.clear();
@@ -853,19 +833,17 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 	});
 
 	if (!isVirtual && group.linkedSet) {
-		const missingBtn = actionsRow.createDiv({ cls: "mtg-tile-menu-btn mtg-tile-menu-btn-large mtg-detail-missing-btn" });
-		setIcon(missingBtn, "puzzle");
-		missingBtn.setAttribute("title", "Missing cards");
+		const missingBtn = renderToolButton(
+			actionsRow,
+			"puzzle",
+			"Missing cards",
+			() => new MissingCardsModal(this.app, this.plugin, group.id, () => this.render()).open(),
+			"mtg-detail-missing-btn"
+		);
 		missingBtn.setAttribute("aria-label", "Missing cards");
-		missingBtn.addEventListener("click", () => new MissingCardsModal(this.app, this.plugin, group.id, () => this.render()).open());
 	}
 
-	if (!isVirtual) {
-		const menuBtn = actionsRow.createDiv({ cls: "mtg-tile-menu-btn mtg-tile-menu-btn-large" });
-		setIcon(menuBtn, "more-vertical");
-		menuBtn.setAttribute("title", isInbox ? "Inbox settings" : "List settings");
-		menuBtn.addEventListener("click", openListSettings);
-	}
+	if (settings) renderToolButton(actionsRow, "more-vertical", settings.label, settings.open);
 	// Snapshot of the in-session Map (see
 	// MTGCollectionPlugin.getLegalitiesCache) — My Collection only, see
 	// renderChipFilter for why Decks/Wantlists don't pass this argument.
@@ -924,6 +902,18 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 		this.listBulkBarWasVisible = false;
 	}
 
+	return { toolsEl, filteredCards, legalitiesByScryfallId };
+}
+
+// The scrolling part: the "Cards: …" title, then the groups and their rows, page by page.
+function renderListCards(
+	this: MTGCollectionView,
+	stickyHeader: HTMLElement,
+	group: OpenList,
+	isVirtual: boolean,
+	{ toolsEl, filteredCards, legalitiesByScryfallId }: ReturnType<typeof renderListTools>
+) {
+	const listId = group.id;
 	const renderSignature = JSON.stringify([
 		listId,
 		this.listCardFilterTokens,
@@ -961,24 +951,7 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 		this.cachedListCardGroups = cardGroups;
 		this.lastListDataSignature = dataSignature;
 	}
-	if (this.listGroupBy !== "none") {
-		const recentIds = this.plugin.recentlyAddedCollectionCardIds;
-		if (recentIds.size > 0) {
-			const filteredById = new Map(filteredCards.map((c) => [c.id, c]));
-			// Array.from(...).reverse(): a JS Set keeps insertion order, so reversing
-			// gives "most recently added first" without needing to compare timestamps.
-			const recentCards = Array.from(recentIds)
-				.reverse()
-				.map((id) => filteredById.get(id))
-				.filter((c): c is CollectionCard => !!c);
-			if (recentCards.length > 0) {
-				cardGroups = [
-					{ label: "Recently added", isRecentlyAdded: true, cards: recentCards },
-					...cardGroups,
-				];
-			}
-		}
-	}
+	cardGroups = withRecentlyAdded(cardGroups, filteredCards, this.plugin.recentlyAddedCollectionCardIds, this.listGroupBy);
 	const visibleGroups = sliceGroupsForRender(cardGroups, this.listRenderLimit);
 	// A group truncated by pagination (see sliceGroupsForRender) has a
 	// cardGroup.cards shorter than its real content: the header counter and
@@ -992,29 +965,7 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 	const navOrder = cardGroups.flatMap((g) => g.cards);
 	this.navOrderForListClick = navOrder;
 
-	// .mtg-detail-scroll-area (see styles.css): it is THIS element that
-	// actually scrolls for this list, not this.mainEl (see
-	// isDetailViewOpen/getActiveScrollEl/handleScrollAreaScroll,
-	// src/view/shared-render-helpers.ts) — its own scrollbar therefore starts
-	// exactly where the scrollable content begins, just under stickyHeader,
-	// rather than at the top of the whole window as before. A new scroll
-	// listener on every render() (non-persistent element, unlike this.mainEl)
-	// — see the comment of handleScrollAreaScroll for why.
-	const scrollArea = this.bodyEl.createDiv({ cls: "mtg-detail-scroll-area" });
-	scrollArea.addEventListener("scroll", () => this.handleScrollAreaScroll(scrollArea));
-	// Top/bottom fade (see setupPanelScrollFade, card-detail-fx.ts, already
-	// used by the 3 card detail windows): without it, a row scrolling under
-	// stickyHeader disappears abruptly at its lower border rather than fading
-	// out — explicitly requested (screenshot in support). Same mechanism here
-	// as there, just applied to a second scrolling element: mask-image reveals
-	// the flat background of .mtg-detail-scroll-area (--background-primary,
-	// identical to that of stickyHeader just above, no cover photo comes down
-	// this far — see .mtg-detail-header-banner, confined to its own overflow:
-	// hidden), so the join stays clean without any background color needing to
-	// be redeclared here.
-	setupPanelScrollFade(scrollArea);
-	// Phone only: the rows under the title go to the top of this area and collapse while reading.
-	this.attachDetailTools(toolsEl, stickyHeader, scrollArea, this.listSelectMode);
+	const scrollArea = createDetailScrollArea(this, toolsEl, stickyHeader, this.listSelectMode);
 	// "Cards: …" title (number of cards, "x of y cards match" during a search)
 	// — see renderCardsCountTitle. An active "legal:" token whose legalities
 	// are not all in the cache yet adds "Fetching legality data" next to it
@@ -1039,7 +990,7 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 
 	if (filteredCards.length === 0) {
 		// A search with no results is not an empty list (same distinction as
-		// renderDeckDetail): without this, the "empty" message contradicted the
+		// renderDeckCards): without this, the "empty" message contradicted the
 		// "Cards: 0 of N cards match" title just above.
 		list.createEl("p", {
 			text:
@@ -1054,6 +1005,9 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 
 	this.lastRenderedListGroupLabels = cardGroups.filter((g) => g.label).map((g) => g.label);
 
+	// The pinned "Recently added" copy of a card has a key of its own, see renderGroupRows.
+	const rowKey = (card: CollectionCard, g: CardGroup<CollectionCard>) => (g.isRecentlyAdded ? `recent:${card.id}` : card.id);
+	const viewMode = () => phoneAwareViewMode(this.listViewMode);
 	visibleGroups.forEach((cardGroup) => {
 		if (cardGroup.isTokens) {
 			renderTokensCountTitle(
@@ -1067,177 +1021,35 @@ export function renderListDetail(this: MTGCollectionView, listId: string) {
 		const isCollapsed = cardGroup.label ? this.listCollapsedGroups.has(cardGroup.label) : false;
 
 		if (cardGroup.label) {
-			const headerEl = list.createDiv({ cls: "mtg-group-header" });
-			if (isCollapsed) headerEl.addClass("is-group-collapsed");
-			if (this.listGroupBy === "color") {
-				const hex =
-					GROUP_LABEL_HEX[cardGroup.label] ??
-					(cardGroup.label.includes("/") ? GROUP_LABEL_HEX.Multicolor : undefined);
-				if (hex) {
-					headerEl.addClass("mtg-group-header-colored");
-					headerEl.style.setProperty("--mtg-group-color", hex);
-				}
-			}
-
-			// Real checkbox: empty by default, gets checked and takes the accent color
-			// once ALL the cards of the group are selected; otherwise (none or only
-			// some), stays empty. Clicking toggles between "select all" and "deselect
-			// all" for this precise group. Applies to the complete group
-			// (fullGroupCards), not only its already rendered portion.
-			const fullGroupCards = fullGroupCardsByLabel.get(cardGroup.label) ?? cardGroup.cards;
-			const allSelected =
-				fullGroupCards.length > 0 &&
-				fullGroupCards.every((c) => this.selectedListCardIds.has(c.id));
-			const selectGroupBtn = headerEl.createDiv({ cls: "mtg-group-header-select-btn" });
-			if (allSelected) selectGroupBtn.addClass("is-checked");
-			setIcon(selectGroupBtn, allSelected ? "square-check" : "square");
-			selectGroupBtn.setAttribute(
-				"title",
-				allSelected ? "Deselect all cards in this group" : "Select all cards in this group"
-			);
-			selectGroupBtn.addEventListener("click", (evt) => {
-				evt.stopPropagation();
-				this.listSelectMode = true;
-				if (allSelected) {
-					fullGroupCards.forEach((c) => this.selectedListCardIds.delete(c.id));
-				} else {
-					fullGroupCards.forEach((c) => this.selectedListCardIds.add(c.id));
-				}
-				this.render();
-			});
-
-			const centerEl = headerEl.createDiv({ cls: "mtg-group-header-center" });
-			if (cardGroup.colorKeys) {
-				// Grouping by color: the symbols replace the name (e.g. "Blue",
-				// "Red/Green"), larger and centered.
-				const iconsEl = centerEl.createSpan({ cls: "mtg-group-header-icons" });
-				cardGroup.colorKeys.forEach((letter) => {
-					const iconEl = iconsEl.createSpan({ cls: "mtg-group-header-icon" });
-					void this.plugin.getManaSymbolSvg(letter).then((svg) => {
-						if (!svg) return;
-						setSvgMarkup(iconEl, svg);
-						const svgEl = iconEl.querySelector("svg");
-						if (svgEl) {
-							svgEl.setAttribute("width", "34");
-							svgEl.setAttribute("height", "34");
-						}
-					});
-				});
-			} else if (cardGroup.manaValueKey !== undefined) {
-				// Grouping by mana value: the generic Scryfall symbol (gray circle with
-				// the number) replaces the text "Mana Value N".
-				const iconEl = centerEl.createSpan({ cls: "mtg-group-header-icon" });
-				const labelEl = centerEl.createSpan({ cls: "mtg-group-header-label" });
-				void this.plugin.getManaSymbolSvg(String(Math.round(cardGroup.manaValueKey))).then((svg) => {
-					if (!svg) {
-						// Falls back to the text if Scryfall doesn't have this precise symbol
-						// (e.g. very large values).
-						labelEl.setText(cardGroup.label);
-						return;
-					}
-					setSvgMarkup(iconEl, svg);
-					const svgEl = iconEl.querySelector("svg");
-					if (svgEl) {
-						svgEl.setAttribute("width", "34");
-						svgEl.setAttribute("height", "34");
-					}
-				});
-			} else if (cardGroup.languageKey) {
-				// Grouping by language: its flag just before its name.
-				createLanguageIcon(centerEl.createSpan({ cls: "mtg-group-header-icon" }), cardGroup.languageKey);
-				centerEl.createSpan({ cls: "mtg-group-header-label", text: cardGroup.label });
-			} else if (cardGroup.setCodeKey) {
-				// Grouping by set: the set's official symbol, in white, just before its
-				// name.
-				const iconEl = centerEl.createSpan({ cls: "mtg-group-header-icon" });
-				centerEl.createSpan({ cls: "mtg-group-header-label", text: cardGroup.label });
-				void this.plugin.getSetIconSvg(cardGroup.setCodeKey).then((svg) => {
-					if (!svg) return;
-					setSvgMarkup(iconEl, svg);
-					applySvgColor(iconEl, "#ffffff");
-					const svgEl = iconEl.querySelector("svg");
-					if (svgEl) {
-						svgEl.setAttribute("width", "22");
-						svgEl.setAttribute("height", "22");
-					}
-				});
-			} else if (cardGroup.isRecentlyAdded) {
-				// No network fetch needed here (unlike the mana/set symbols above):
-				// setIcon() renders a Lucide icon already available locally in Obsidian.
-				const iconEl = centerEl.createSpan({ cls: "mtg-group-header-icon" });
-				setIcon(iconEl, "clock");
-				centerEl.createSpan({ cls: "mtg-group-header-label", text: cardGroup.label });
-			} else {
-				centerEl.createSpan({ cls: "mtg-group-header-label", text: cardGroup.label });
-			}
-
-			const rightEl = headerEl.createDiv({ cls: "mtg-group-header-right" });
-			const totalQty = fullGroupCards.reduce((s, c) => s + c.count, 0);
-			rightEl.createSpan({
-				cls: "mtg-group-header-count",
-				text: `${formatCount(fullGroupCards.length)} unique · ${formatCount(totalQty)} ${totalQty === 1 ? "card" : "cards"}`,
-			});
-			const chevronEl = rightEl.createDiv({ cls: "mtg-group-header-chevron" });
-			setIcon(chevronEl, "chevron-down");
-
-			headerEl.addEventListener("click", (evt) => {
-				if ((evt.target as HTMLElement).closest(".mtg-group-header-select-btn")) return;
-				const nowCollapsed = !this.listCollapsedGroups.has(cardGroup.label);
-				if (nowCollapsed) this.listCollapsedGroups.add(cardGroup.label);
-				else this.listCollapsedGroups.delete(cardGroup.label);
-				headerEl.toggleClass("is-group-collapsed", nowCollapsed);
-				this.toggleGroupRows(list, headerEl, groupRows, nowCollapsed, phoneAwareViewMode(this.listViewMode));
+			renderGroupHeader(this, list, cardGroup, {
+				groupCards: fullGroupCardsByLabel.get(cardGroup.label) ?? cardGroup.cards,
+				tintByColor: this.listGroupBy === "color",
+				isCollapsed,
+				collapsedGroups: this.listCollapsedGroups,
+				selected: this.selectedListCardIds,
+				idOf: (card) => card.id,
+				enterSelectMode: () => {
+					this.listSelectMode = true;
+				},
+				rows: groupRows,
+				viewMode,
 			});
 		}
 
-		cardGroup.cards.forEach((card) => {
-			const rowOuter = list.createDiv({ cls: "mtg-card-row-outer" });
-			groupRows.push(rowOuter);
-			if (isCollapsed) {
-				rowOuter.addClass("mtg-hidden");
-				if (phoneAwareViewMode(this.listViewMode) !== "table") rowOuter.addClass("mtg-row-collapsed");
-			}
-
-			const isSelected = this.selectedListCardIds.has(card.id);
-			const signature = this.collectionCardRowSignature(card, isSelected);
-			// A recently added card deliberately appears both in the pinned "Recently
-			// Added" group and in its normal group (see above) — so, for this render
-			// ONLY, the same card.id is processed twice in this loop. A cache keyed
-			// only by card.id would then make the SAME DOM node shared between the two
-			// places: since a node can only have one parent, the second appendChild()
-			// would silently remove it from the first (observed bug: the pinned
-			// section displayed "1 card" in its header but stayed visually empty, the
-			// row having been moved into the normal group rendered right after). A
-			// dedicated key prefix for the pinned copy therefore gives two distinct
-			// DOM nodes.
-			const cacheKey = cardGroup.isRecentlyAdded ? `recent:${card.id}` : card.id;
-			const cached = this.cachedListRowElements.get(cacheKey);
-			const row =
-				cached && cached.signature === signature
-					? cached.el
-					: phoneAwareViewMode(this.listViewMode) === "card"
-					  ? this.buildCollectionCardTile(card, isSelected)
-					  : this.buildCollectionCardRow(card, isSelected);
-			if (!cached || cached.signature !== signature) {
-				this.cachedListRowElements.set(cacheKey, { signature, el: row });
-			}
-			rowOuter.appendChild(row);
+		renderGroupRows(list, cardGroup, {
+			rows: groupRows,
+			isCollapsed,
+			viewMode,
+			isSelected: (card) => this.selectedListCardIds.has(card.id),
+			cache: this.cachedListRowElements,
+			keyOf: rowKey,
+			signature: (card, isSelected) => this.collectionCardRowSignature(card, isSelected),
+			row: (card, isSelected) => this.buildCollectionCardRow(card, isSelected),
+			tile: (card, isSelected) => this.buildCollectionCardTile(card, isSelected),
 		});
 	});
 
-	// Purges the cached rows that no longer match the current filter (see
-	// cachedListRowElements): without this, a session with many different
-	// filters would make the cache grow without bound. The keys of the pinned
-	// "Recently Added" copy (prefixed "recent:", see above) must be derived
-	// the same way here, otherwise they would never match liveRowIds (which
-	// only contains bare card.id values) and would be purged — then rebuilt —
-	// on every render.
-	const liveRowIds = new Set(
-		cardGroups.flatMap((g) => g.cards.map((c) => (g.isRecentlyAdded ? `recent:${c.id}` : c.id)))
-	);
-	for (const id of this.cachedListRowElements.keys()) {
-		if (!liveRowIds.has(id)) this.cachedListRowElements.delete(id);
-	}
+	pruneRowCache(this.cachedListRowElements, cardGroups, rowKey);
 
 	// navOrder.length (not filteredCards.length): the pinned "Recently Added"
 	// group doubles each recent card (see above), so the REAL number of rows
@@ -1973,7 +1785,7 @@ export function renderCollectionBulkActionsBar(this: MTGCollectionView, containe
 export function exportListCsv(this: MTGCollectionView, listId: string) {
 	const list = this.plugin.settings.lists.find((l) => l.id === listId);
 	const cards = this.plugin.settings.collection.filter((c) => c.listId === listId);
-	const filename = `mtg-${(list?.name ?? "list").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`;
+	const filename = `mtg-${fileSlug(list?.name ?? "", "list")}.csv`;
 	this.downloadListCsv(cards, filename);
 }
 
@@ -1991,7 +1803,7 @@ export function listTxtLines(this: MTGCollectionView, listId: string): string {
 
 export function exportListTxt(this: MTGCollectionView, listId: string) {
 	const list = this.plugin.settings.lists.find((l) => l.id === listId);
-	const filename = `mtg-${(list?.name ?? "list").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.txt`;
+	const filename = `mtg-${fileSlug(list?.name ?? "", "list")}.txt`;
 	this.downloadTextFile(this.listTxtLines(listId), filename);
 }
 
@@ -2043,12 +1855,13 @@ export function copyListSelectionTxt(this: MTGCollectionView) {
 // to be reusable as is by downloadZip (each list becomes an archive entry, see
 // renderListGalleryBulkActionsBar) without duplicating the header/columns a second
 // time.
-// The three exports (this one, the decks' and the wantlists') end with ScryfallId: it names the exact printing, so the
-// importers take the row as it is instead of searching Scryfall for it. Last, so the other columns keep their place.
+// The three exports (this one, the decks' and the wantlists') end with ScryfallId and DateAdded: the first names the exact
+// printing, so the importers take the row as it is instead of searching Scryfall for it; the second keeps a card imported
+// back from showing as added today. A new column goes after them, so the others keep their place.
 
 export function buildListCsvString(this: MTGCollectionView, cards: CollectionCard[]): string {
 	const header =
-		"Name,Set,SetCode,CollectorNumber,Rarity,Count,Finish,Language,Condition,PriceUsd,List,GradingCompany,GradingGrade,GradingLabel,CustomPrice,ScryfallId\n";
+		"Name,Set,SetCode,CollectorNumber,Rarity,Count,Finish,Language,Condition,PriceUsd,List,GradingCompany,GradingGrade,GradingLabel,CustomPrice,ScryfallId,DateAdded\n";
 	const rows = cards
 		.map((c) =>
 			[
@@ -2068,6 +1881,7 @@ export function buildListCsvString(this: MTGCollectionView, cards: CollectionCar
 				toCsvField(c.gradingLabel),
 				toCsvField(c.customPrice),
 				toCsvField(c.scryfallId),
+				toCsvField(formatDateAddedValue(c.dateAdded)),
 			].join(",")
 		)
 		.join("\n");

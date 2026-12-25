@@ -20,6 +20,9 @@ beforeEach(() => {
 		this.appendChild(d);
 		return d;
 	};
+	proto.setCssProps = function (this: HTMLElement, props: Record<string, string>) {
+		for (const [name, value] of Object.entries(props)) this.style.setProperty(name, value);
+	};
 	proto.empty = function (this: Element) {
 		this.replaceChildren();
 	};
@@ -48,6 +51,16 @@ function sized(host: HTMLElement) {
 	return host.querySelector(".mtg-value-chart-plot") as HTMLElement;
 }
 
+// The end point of every command of the curve, the start first.
+const curvePoints = (host: HTMLElement) =>
+	host
+		.querySelector("svg path[stroke-width]")!
+		.getAttribute("d")!
+		.split(/(?=[MC])/)
+		.map((command) => command.trim().slice(1).split(" ").pop()!.split(",").map(Number));
+const dots = (host: HTMLElement) => Array.from(host.querySelectorAll<HTMLElement>(".mtg-chart-dot"));
+const place = (dot: HTMLElement) => [dot.style.getPropertyValue("--mtg-dot-x"), dot.style.getPropertyValue("--mtg-dot-y")];
+
 const move = (el: Element, clientX: number, type = "pointermove") => el.dispatchEvent(new MouseEvent(type, { clientX, bubbles: true }));
 const tip = (host: HTMLElement) => host.querySelector(".mtg-value-chart-tooltip") as HTMLElement;
 const SERIES = [pt("2026-11-20", 1000, 10), pt("2026-11-21", 1100, 11), pt("2026-11-22", 1300, 12)];
@@ -58,29 +71,41 @@ describe("renderValueHistoryChart — the drawing", () => {
 		expect(draw([pt("2026-11-22", 5)]).children).toHaveLength(0);
 	});
 
-	it("draws one curve through every point, with its area and an end dot", () => {
+	it("draws one rounded curve through every point, with its area and an end dot", () => {
 		const host = draw(SERIES);
 		const paths = host.querySelectorAll("svg path");
 		expect(paths).toHaveLength(2);
 		const line = paths[1].getAttribute("d")!;
-		expect(line.match(/[ML]/g)).toHaveLength(3);
+		expect(line.match(/[MLC]/g)).toEqual(["M", "C", "C"]);
 		expect(line.startsWith("M0.0,")).toBe(true);
-		// The end dot, and the hidden dot that follows the pointer.
-		const circles = host.querySelectorAll("svg circle");
-		expect(circles).toHaveLength(2);
-		expect(circles[1].classList.contains("mtg-hidden")).toBe(true);
-		expect(paths[0].getAttribute("d")!.endsWith("Z")).toBe(true);
+		expect(paths[0].getAttribute("d")!.startsWith(line)).toBe(true);
+		expect(paths[0].getAttribute("d")!.endsWith("L300.0,80 L0.0,80 Z")).toBe(true);
+		// The end dot, and the hidden dot that follows the pointer: HTML, so the stretched drawing cannot flatten them.
+		expect(host.querySelectorAll("svg circle")).toHaveLength(0);
+		expect(dots(host)).toHaveLength(2);
+		expect(dots(host)[0].style.getPropertyValue("--mtg-dot-x")).toBe("100%");
+		expect(dots(host)[1].classList.contains("mtg-hidden")).toBe(true);
+	});
+
+	it("fades the area from the top of the curve to nothing at the bottom", () => {
+		const host = draw(SERIES);
+		const fade = host.querySelector("svg linearGradient")!;
+		expect(host.querySelector("svg path")!.getAttribute("fill")).toBe(`url(#${fade.id})`);
+		expect(Number(fade.getAttribute("y1"))).toBeCloseTo(Math.min(...curvePoints(host).map(([, y]) => y)), 1);
+		expect(fade.getAttribute("y2")).toBe("80.0");
+		expect(Array.from(fade.querySelectorAll("stop"), (s) => s.getAttribute("stop-opacity"))).toEqual(["1", "0"]);
+		// A second chart in the same document has its own gradient.
+		expect(draw(SERIES).querySelector("svg linearGradient")!.id).not.toBe(fade.id);
 	});
 
 	it("spaces the points by DAY, not by index, so a hole shows as a hole", () => {
 		const host = draw([pt("2026-11-01", 10), pt("2026-11-02", 11), pt("2026-11-11", 12)]);
-		const xs = Array.from(host.querySelectorAll("svg path")[1].getAttribute("d")!.matchAll(/[ML]([\d.]+),/g)).map((m) => Number(m[1]));
-		expect(xs).toEqual([0, 30, 300]);
+		expect(curvePoints(host).map(([x]) => x)).toEqual([0, 30, 300]);
 	});
 
 	it("draws a higher value higher", () => {
 		const host = draw(SERIES);
-		const ys = Array.from(host.querySelectorAll("svg path")[1].getAttribute("d")!.matchAll(/,([\d.]+)/g)).map((m) => Number(m[1]));
+		const ys = curvePoints(host).map(([, y]) => y);
 		expect(ys[0]).toBeGreaterThan(ys[1]);
 		expect(ys[1]).toBeGreaterThan(ys[2]);
 		expect(ys[2]).toBeGreaterThanOrEqual(0);
@@ -149,8 +174,10 @@ describe("renderValueHistoryChart — reading a point", () => {
 		const line = host.querySelectorAll("svg line")[2];
 		expect(line.getAttribute("x1")).toBe("150");
 		expect(line.classList.contains("mtg-hidden")).toBe(false);
-		const dot = host.querySelectorAll("svg circle")[1];
-		expect(dot.getAttribute("cx")).toBe("150");
+		const dot = dots(host)[1];
+		const [, y] = curvePoints(host)[1];
+		expect(place(dot)[0]).toBe("50%");
+		expect(parseFloat(place(dot)[1])).toBeCloseTo((y / 80) * 100, 0);
 		expect(dot.classList.contains("mtg-hidden")).toBe(false);
 	});
 
@@ -181,7 +208,7 @@ describe("renderValueHistoryChart — reading a point", () => {
 		move(plot, 100, "pointerleave");
 		expect(tip(host).classList.contains("is-visible")).toBe(false);
 		expect(host.querySelectorAll("svg line")[2].classList.contains("mtg-hidden")).toBe(true);
-		expect(host.querySelectorAll("svg circle")[1].classList.contains("mtg-hidden")).toBe(true);
+		expect(dots(host)[1].classList.contains("mtg-hidden")).toBe(true);
 	});
 
 	it("a finger reads on touch-down and lets go when it lifts; a mouse stays until it leaves", () => {

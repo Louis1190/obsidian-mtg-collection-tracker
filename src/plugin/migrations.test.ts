@@ -451,6 +451,31 @@ describe("catch-ups that ask Scryfall for what an old row lacks", () => {
 			expect(saves(p)).toBe(0);
 		});
 
+		// Nothing awaits these passes: an error let out would be uncaught, and the passes queued after it would be skipped.
+		it.each(["backfillBorderData", "backfillOracleTextData", "backfillDeckCardPrices"] as const)("%s does not throw offline", async (method) => {
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			fetchMock.mockRejectedValue(new Error("offline"));
+			const p = plugin({ decks: [{ id: "d", name: "D", cards: [dc("s1", { borderColor: undefined, oracleText: undefined, priceUsd: undefined })] }] });
+			await expect(p[method]()).resolves.toBeUndefined();
+			expect(saves(p)).toBe(0);
+			expect(warn).toHaveBeenCalledTimes(1);
+			warn.mockRestore();
+		});
+
+		it("keeps what arrived before the network failed", async () => {
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			fetchMock.mockImplementation(async (_ids, _progress, onChunk) => {
+				onChunk?.(new Map([["s1", scry("s1")]]));
+				throw new Error("offline");
+			});
+			const p = plugin({ decks: [{ id: "d", name: "D", cards: [dc("s1", { priceUsd: undefined }), dc("s2", { priceUsd: undefined })] }] });
+			await p.backfillDeckCardPrices();
+			expect(p.settings.decks[0].cards[0].priceUsd).toBeDefined();
+			expect(p.settings.decks[0].cards[1].priceUsd).toBeUndefined();
+			expect(saves(p)).toBe(1);
+			warn.mockRestore();
+		});
+
 		it("an open view is redrawn once the data arrived, and other views are left alone", async () => {
 			scryfallKnows("s1");
 			const p = plugin({ decks: [{ id: "d", name: "D", cards: [dc("s1", { priceUsd: undefined })] }] });

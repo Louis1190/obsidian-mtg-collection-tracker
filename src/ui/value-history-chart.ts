@@ -9,6 +9,8 @@ import {
 	type ValuePoint,
 } from "../core/value-history";
 import { setSvgMarkup } from "./svg-markup";
+import { smoothCurvePath } from "../core/smooth-curve";
+import { chartFadeMarkup, createChartDot, placeChartDot } from "./chart-parts";
 import { formatCount } from "../core/number-format";
 
 /* -------------------------------------------------------------------------- */
@@ -21,6 +23,7 @@ import { formatCount } from "../core/number-format";
 
 const W = 300;
 const H = 80;
+const ACCENT = "var(--mtg-accent, var(--interactive-accent))";
 
 /**
  * Draws `series` (at least two points, sorted by day) into `container`, replacing what it holds. Fewer than two
@@ -39,7 +42,8 @@ export function renderValueHistoryChart(container: HTMLElement, series: readonly
 	const toY = (v: number) => H - ((v - bounds.min) / range) * H;
 
 	const coords = series.map((p, i) => ({ x: toX(p.day), y: toY(values[i]) }));
-	const line = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+	const line = smoothCurvePath(coords);
+	const top = Math.min(...coords.map((c) => c.y));
 	const last = coords[coords.length - 1];
 	const withYear = seriesNeedsYear(series);
 	const firstLabel = formatDayLabel(series[0].day, withYear);
@@ -51,18 +55,17 @@ export function renderValueHistoryChart(container: HTMLElement, series: readonly
 	yLabels.createSpan({ text: formatCompactMoney(bounds.min, currency) });
 
 	const plot = row.createDiv({ cls: "mtg-value-chart-plot" });
-	const accent = "var(--mtg-accent, var(--interactive-accent))";
 	setSvgMarkup(
 		plot,
 		`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" ` +
 			`aria-label="${formatMoney(values[0], currency)} on ${firstLabel}, ${formatMoney(values[values.length - 1], currency)} on ${lastLabel}">` +
 			`<line x1="0" y1="${H}" x2="${W}" y2="${H}" stroke="var(--background-modifier-border)" stroke-width="1" vector-effect="non-scaling-stroke" />` +
 			`<line x1="0" y1="0" x2="${W}" y2="0" stroke="var(--background-modifier-border)" stroke-width="1" stroke-dasharray="3,3" vector-effect="non-scaling-stroke" />` +
-			`<path d="${line} L${W},${H} L0,${H} Z" fill="${accent}" fill-opacity="0.14" stroke="none" />` +
-			`<path d="${line}" fill="none" stroke="${accent}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke" />` +
-			`<circle cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="2.5" fill="${accent}" />` +
+			chartFadeMarkup(line, coords[0].x, last.x, top, H, ACCENT) +
+			`<path d="${line}" fill="none" stroke="${ACCENT}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke" />` +
 			`</svg>`
 	);
+	placeChartDot(createChartDot(plot, ACCENT), last.x / W, last.y / H);
 
 	const dates = container.createDiv({ cls: "mtg-value-chart-dates" });
 	dates.createSpan({ text: firstLabel });
@@ -96,11 +99,8 @@ function setupCrosshair(
 	cursor.addClass("mtg-hidden");
 	svg.appendChild(cursor);
 
-	const dot = doc.createElementNS(ns, "circle");
-	dot.setAttribute("r", "3");
-	dot.setAttribute("fill", "var(--mtg-accent, var(--interactive-accent))");
+	const dot = createChartDot(plot, ACCENT, "is-cursor");
 	dot.addClass("mtg-hidden");
-	svg.appendChild(dot);
 
 	const tooltip = plot.createDiv({ cls: "mtg-value-chart-tooltip" });
 	const withYear = seriesNeedsYear(series);
@@ -123,8 +123,7 @@ function setupCrosshair(
 		cursor.setAttribute("x1", String(c.x));
 		cursor.setAttribute("x2", String(c.x));
 		cursor.removeClass("mtg-hidden");
-		dot.setAttribute("cx", String(c.x));
-		dot.setAttribute("cy", String(c.y));
+		placeChartDot(dot, c.x / W, c.y / H);
 		dot.removeClass("mtg-hidden");
 
 		const p = series[nearest];

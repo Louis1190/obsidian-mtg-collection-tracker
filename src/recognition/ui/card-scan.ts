@@ -193,7 +193,7 @@ export function failureMessage(reason: ScanFailure, catalogueDate: string, detai
 		case "unreadable":
 			return "The card was found but its name could not be read. Try again closer and in better light, with the whole card in focus and no glare on the title, or search for it by name.";
 		case "unknown-cards":
-			return `Scryfall did not return the cards the reader suggested: you may be offline, or the card may be newer than the list of names built into this plugin (from ${catalogueDate}). Search for it by name instead.`;
+			return `Scryfall did not return the cards the reader suggested: you may be offline, or the card may be newer than the list of card names the reader knows (from ${catalogueDate}). Search for it by name instead.`;
 		case "unsupported":
 			return "Reading a card's name is not available on this device: its browser engine does not support WebAssembly SIMD. Search for the card by name instead.";
 		case "error":

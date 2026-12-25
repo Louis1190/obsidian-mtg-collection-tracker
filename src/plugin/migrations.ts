@@ -6,6 +6,7 @@ import {
 	fetchScryfallCollection,
 	buildCardTextInfo,
 } from "../api/scryfall";
+import type { ScryfallCard } from "../api/scryfall";
 import {
 	CollectionList,
 	DeckCard,
@@ -229,6 +230,16 @@ export function migrateDeckCommanderCategory(this: MTGCollectionPlugin) {
 	if (changed) void this.saveSettings();
 }
 
+// The request of the three background catch-ups below. Nothing awaits them, so a network failure must not get out: it would be an uncaught error, and
+// the passes queued after this one would be skipped. What came in before it is kept, the rest is asked again at the next start.
+async function fetchForCatchUp(label: string, ids: string[], onChunk: (chunk: Map<string, ScryfallCard>) => void): Promise<void> {
+	try {
+		await fetchScryfallCollection(ids, undefined, onChunk);
+	} catch (e) {
+		console.warn(`MTG Collection Tracker: startup catch-up "${label}" skipped (network unavailable?), will retry at the next start.`, e);
+	}
+}
+
 // One-off catch-up of borderColor/frame/frameEffects ("border:" filter, card-search.ts) for every
 // entry created before this feature — unlike legalitiesCache/bulkFetchLegalities (see their comment
 // in src/plugin/scryfall-cache.ts), this data is NOT a separate cache with a TTL: it is persisted
@@ -268,7 +279,7 @@ export async function backfillBorderData(this: MTGCollectionPlugin): Promise<voi
 	// this data, but still applies results progressively rather than waiting for the very end of
 	// a 10k-card collection before the first byte written.
 	let changed = false;
-	await fetchScryfallCollection(missingIds, undefined, (chunkResults) => {
+	await fetchForCatchUp("card borders", missingIds, (chunkResults) => {
 		chunkResults.forEach((card, id) => {
 			const entries = targets.get(id);
 			if (!entries) return;
@@ -322,7 +333,7 @@ export async function backfillOracleTextData(this: MTGCollectionPlugin): Promise
 	// Same onChunkResolved mechanism as backfillBorderData
 	// above/bulkFetchLegalities (src/plugin/scryfall-cache.ts).
 	let changed = false;
-	await fetchScryfallCollection(missingIds, undefined, (chunkResults) => {
+	await fetchForCatchUp("rules text", missingIds, (chunkResults) => {
 		chunkResults.forEach((card, id) => {
 			const entries = targets.get(id);
 			if (!entries) return;
@@ -417,7 +428,7 @@ export async function backfillDeckCardPrices(this: MTGCollectionPlugin): Promise
 	if (missingIds.length === 0) return;
 
 	let changed = false;
-	await fetchScryfallCollection(missingIds, undefined, (chunkResults) => {
+	await fetchForCatchUp("deck prices", missingIds, (chunkResults) => {
 		chunkResults.forEach((card, id) => {
 			const entries = targets.get(id);
 			if (!entries) return;

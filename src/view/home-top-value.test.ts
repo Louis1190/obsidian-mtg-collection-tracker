@@ -45,6 +45,7 @@ describe("Home — Top value", () => {
 			renderHomePriceAlerts: () => {},
 			renderHomeOverview: () => {},
 			renderHomeValueHistory: () => {},
+			renderHomeOwnMovers: () => {},
 			renderHomeBreakdown: () => {},
 			renderHomeDecksToFinish: () => {},
 			renderHomeMarketTrends: () => {},

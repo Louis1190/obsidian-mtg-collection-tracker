@@ -1,6 +1,6 @@
 {
 	"name": "mtg-collection-tracker",
-	"version": "1.0.780",
+	"version": "1.0.805",
 	"description": "MTG Collection Tracker Obsidian plugin",
 	"author": "Louis",
 	"license": "MIT",
@@ -9,6 +9,7 @@
 		"dev": "node esbuild.config.mjs",
 		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
 		"test": "vitest run",
+		"test:bundle": "vitest run --config vitest.bundle.config.ts",
 		"lint": "eslint src",
 		"lint:strict": "LINT_STRICT=1 eslint src"
 	},

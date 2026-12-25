@@ -532,8 +532,8 @@ export interface CardGroup<T> {
 	setCodeKey?: string;
 	// The language code of a "Group by language" header, for its flag; absent for the "No language" group.
 	languageKey?: string;
-	// Marks the "Recently Added" group pinned at the top of renderListDetail
-	// (see further down) — never set by groupAndSortCards itself. A dedicated
+	// Marks the "Recently added" group pinned at the top of an open list or wantlist
+	// (withRecentlyAdded, further down) — never set by groupAndSortCards itself. A dedicated
 	// boolean rather than a test on `label === "Recently Added"`: matching on
 	// the label text would be fragile (a real group by type/rarity/etc. could
 	// in theory carry that same label).
@@ -709,6 +709,22 @@ export function groupAndSortCards<T extends SortableCard>(
 
 	if (groupReverse) groups.reverse();
 	return groups;
+}
+
+export function withRecentlyAdded<T extends { id: string }>(
+	cardGroups: CardGroup<T>[],
+	filteredCards: readonly T[],
+	recentIds: ReadonlySet<string>,
+	groupBy: GroupByOption
+): CardGroup<T>[] {
+	if (groupBy === "none" || recentIds.size === 0) return cardGroups;
+	const filteredById = new Map(filteredCards.map((c) => [c.id, c]));
+	const recentCards = Array.from(recentIds)
+		.reverse()
+		.map((id) => filteredById.get(id))
+		.filter((c): c is T => !!c);
+	if (recentCards.length === 0) return cardGroups;
+	return [{ label: "Recently added", isRecentlyAdded: true, cards: recentCards }, ...cardGroups];
 }
 
 // The groups of an open list, wantlist or deck board: its cards grouped and sorted as asked, then its tokens (and the like,

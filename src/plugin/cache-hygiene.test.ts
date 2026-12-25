@@ -39,6 +39,10 @@ describe("REGENERABLE_CACHE_FILES", () => {
 	it("is exactly the caches the plugin writes, and never the user's data", () => {
 		expect([...cacheHygiene.REGENERABLE_CACHE_FILES].sort()).toEqual([
 			"all-sets-cache.json",
+			"bracket-combos-cache.json",
+			"bracket-lists-cache.json",
+			"card-names.json",
+			"card-names.tsv.gz",
 			"cardmarket-id-cache.json",
 			"icon-cache.json",
 			"legalities-cache.json",

@@ -183,8 +183,7 @@ const RARITY_LABELS: Record<string, string> = {
 // Palette deliberately different from RARITY_COLORS (api/scryfall.ts): the
 // latter colors a small set symbol (white for "common", consistent on a
 // thin icon with its own outline) — a white "common" on a SOLID pie slice
-// (or, since 2026-09-23, a plain colored word like CardPreviewModal's
-// rarity label) would be invisible in light theme. Neutral gray here
+// (or a plain colored word) would be invisible in light theme. Neutral gray here
 // instead; silver/gold/orange taken as is, those hues remaining readable
 // as a solid fill. Exported (renamed from RARITY_PIE_COLORS the same day)
 // for this second consumer — the original name, scoped to the pie chart,

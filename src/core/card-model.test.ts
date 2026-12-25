@@ -14,6 +14,7 @@ import {
 	parseDeckBoardValue,
 	parseDeckFunctionValue,
 	parseOwnedValue,
+	pickImportedPrinting,
 	isAlphaSet,
 	hasDistinctArtCrop,
 	formatArtistCredit,
@@ -236,8 +237,8 @@ describe("parseDateAddedValue", () => {
 		["2026-05-27T23:59:57Z", Date.UTC(2026, 4, 27, 23, 59, 57)],
 		["2026-05-27T23:59:57+02:00", Date.UTC(2026, 4, 27, 21, 59, 57)],
 		["2026-05-27T23:59:57.250", local(2026, 5, 27, 23, 59, 57) + 250],
-		["2026-05-27", Date.UTC(2026, 4, 27)],
-		["1993-01-01", Date.UTC(1993, 0, 1)],
+		["2026-05-27", local(2026, 5, 27)],
+		["1993-01-01", local(1993, 1, 1)],
 	])("reads %j", (raw, ms) => {
 		expect(parseDateAddedValue(raw, NOW)).toBe(ms);
 	});
@@ -300,3 +301,20 @@ describe("formatArtistCredit", () => {
 		expect(CARD_COPYRIGHT_LINE).toContain("Wizards of the Coast");
 	});
 });
+
+describe("pickImportedPrinting", () => {
+	const card = (id: string, released_at: string, over: { name?: string; digital?: boolean } = {}) => ({ id, name: "Island", released_at, ...over });
+	const pick = (cards: ReturnType<typeof card>[]) => pickImportedPrinting(cards, "island", "2026-12-13")?.id;
+
+	it("takes a printing released today, not tomorrow", () => {
+		expect(pick([card("tomorrow", "2026-12-14"), card("today", "2026-12-13")])).toBe("today");
+	});
+	it("takes a held card of another name before one of this name that cannot be held", () => {
+		expect(pick([card("online", "2026-01-01", { digital: true }), card("reversible", "2025-01-01", { name: "Island // Island" })])).toBe("reversible");
+	});
+	it("takes Scryfall's answer when nothing can be held, and nothing when there is none", () => {
+		expect(pick([card("next", "2027-04-09", { name: "Island // Island" }), card("later", "2027-04-09")])).toBe("later");
+		expect(pick([])).toBeUndefined();
+	});
+});
+

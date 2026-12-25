@@ -4,6 +4,7 @@ import {
 	getFinishLabel,
 	finishHasFoilLook,
 	WantlistCard,
+	formatDateAddedValue,
 } from "../core/card-model";
 import { addCoverCopyrightIfShown, addCoverCredit, COVER_ART_CLASS } from "../ui/cover-credit";
 import { openPickerMenu } from "../ui/picker-menu";
@@ -13,11 +14,11 @@ import {
 	phoneAwareViewMode,
 	TABLE_COLUMNS_WANTLIST,
 	LIST_GRID_SORT_OPTIONS,
-	GROUP_LABEL_HEX,
 	CardGroup,
 	RENDER_BATCH_SIZE,
 	sliceGroupsForRender,
 	groupAndSortWithTokensLast,
+	withRecentlyAdded,
 } from "../core/card-sorting";
 import {
 	cardMatchesTokens,
@@ -36,12 +37,24 @@ import {
 	ALL_WANTED_ID,
 } from "../core/data-model";
 import { formatCountTitle } from "../core/count-title";
+import { fileSlug } from "../core/file-slug";
 import { ZipEntry } from "../core/zip";
 import {
 	renderManaCostIcons,
-	setupPanelScrollFade,
 } from "../ui/card-detail-fx";
-import { renderBackButton, renderCardsCountTitle, renderDetailStats, renderTokensCountTitle } from "./shared-render-helpers";
+import { renderCardsCountTitle, renderDetailStats, renderTokensCountTitle } from "./shared-render-helpers";
+import {
+	createDetailScrollArea,
+	DetailSettings,
+	pruneRowCache,
+	renderDetailBanner,
+	renderDetailTitle,
+	renderDetailToolbar,
+	renderGroupHeader,
+	renderGroupRows,
+	renderSelectModeButton,
+	renderToolButton,
+} from "./detail-view";
 import { createBulkActionsBar, replaceInBulkBar } from "./bulk-actions-bar";
 import { setupPinnedCarousel } from "./pinned-carousel";
 import { WantlistSettingsModal } from "../modals/wantlist-settings-modal";
@@ -370,7 +383,7 @@ export function copyWantlistSelectionTxt(this: MTGCollectionView) {
 export function exportWantlistCsv(this: MTGCollectionView, wantlistId: string) {
 	const wantlist = this.plugin.settings.wantlists.find((w) => w.id === wantlistId);
 	const cards = this.plugin.settings.wantlist.filter((c) => c.listId === wantlistId);
-	const filename = `mtg-wantlist-${(wantlist?.name ?? "wantlist").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`;
+	const filename = `mtg-wantlist-${fileSlug(wantlist?.name ?? "", "wantlist")}.csv`;
 	this.downloadWantlistCsv(cards, filename);
 }
 
@@ -387,7 +400,7 @@ export function wantlistTxtLines(this: MTGCollectionView, wantlistId: string): s
 
 export function exportWantlistTxt(this: MTGCollectionView, wantlistId: string) {
 	const wantlist = this.plugin.settings.wantlists.find((w) => w.id === wantlistId);
-	const filename = `mtg-wantlist-${(wantlist?.name ?? "wantlist").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.txt`;
+	const filename = `mtg-wantlist-${fileSlug(wantlist?.name ?? "", "wantlist")}.txt`;
 	this.downloadTextFile(this.wantlistTxtLines(wantlistId), filename);
 }
 
@@ -412,7 +425,7 @@ export function exportWantlistSelectionCsv(this: MTGCollectionView) {
 // Same format as buildListCsvString (collection-render.ts), without Language/Condition (a wantlist card is not yet
 // owned) nor the grading columns, and "Wantlist" in place of "List".
 export function buildWantlistCsvString(this: MTGCollectionView, cards: WantlistCard[]): string {
-	const header = "Name,Set,SetCode,CollectorNumber,Rarity,Count,Finish,PriceUsd,Wantlist,ScryfallId\n";
+	const header = "Name,Set,SetCode,CollectorNumber,Rarity,Count,Finish,PriceUsd,Wantlist,ScryfallId,DateAdded\n";
 	const rows = cards
 		.map((c) =>
 			[
@@ -426,6 +439,7 @@ export function buildWantlistCsvString(this: MTGCollectionView, cards: WantlistC
 				toCsvField(c.priceUsd),
 				toCsvField(this.plugin.settings.wantlists.find((w) => w.id === c.listId)?.name ?? ""),
 				toCsvField(c.scryfallId),
+				toCsvField(formatDateAddedValue(c.dateAdded)),
 			].join(",")
 		)
 		.join("\n");
@@ -852,7 +866,7 @@ export function renderWantlistGalleryBulkActionsBar(this: MTGCollectionView,
 					render: (el) => el.createSpan({ text: "One file per wantlist (.zip)" }),
 					onSelect: () => {
 						const entries: ZipEntry[] = selectedGroups().map((g) => ({
-							name: `${g.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`,
+							name: `${fileSlug(g.name, "wantlist")}.csv`,
 							content: this.buildWantlistCsvString(g.cards),
 						}));
 						this.downloadZip(entries, "mtg-wantlists-selection.zip");
@@ -893,7 +907,7 @@ export function renderWantlistGalleryBulkActionsBar(this: MTGCollectionView,
 					render: (el) => el.createSpan({ text: "One file per wantlist (.zip)" }),
 					onSelect: () => {
 						const entries: ZipEntry[] = selectedGroups().map((g) => ({
-							name: `${g.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.txt`,
+							name: `${fileSlug(g.name, "wantlist")}.txt`,
 							content: this.wantlistGroupsToTxtLines([g]),
 						}));
 						this.downloadZip(entries, "mtg-wantlists-selection.zip");
@@ -988,18 +1002,26 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 	this.bodyEl.addClass("mtg-collection-body-detail");
 	const stickyHeader = this.bodyEl.createDiv({ cls: "mtg-detail-sticky-header" });
 
-	// See renderListDetail for the full reasoning — group.coverImage already
-	// computed above (pickCover/groupByWantlist, core/price.ts).
-	const headerBanner = stickyHeader.createDiv({ cls: "mtg-detail-header-banner" });
-	if (group.cover.image) {
-		const bannerBg = headerBanner.createDiv({ cls: "mtg-detail-banner-bg" });
-		bannerBg.style.backgroundImage = `url("${group.cover.image}")`;
-		headerBanner.createDiv({ cls: "mtg-detail-banner-scrim" });
-		// The title and its stats sit on the dark scrim: `.mtg-scheme-light` has to know there is one (styles.css, `.has-cover`).
-		headerBanner.addClass("has-cover");
-	}
+	// The settings window opens from the title and from the "..." button; "All wanted" has none.
+	const settings: DetailSettings | null = isVirtual
+		? null
+		: {
+				label: isInbox ? "Inbox settings" : "Wantlist settings",
+				open: () => {
+					if (isInbox) new InboxSettingsModal(this.app, this.plugin, this, group.id, "wantlist").open();
+					else new WantlistSettingsModal(this.app, this.plugin, this, group.id).open();
+				},
+		  };
+	renderWantlistHeader.call(this, stickyHeader, group, settings);
+	const tools = renderWantlistTools.call(this, stickyHeader, group, isVirtual, settings);
+	renderWantlistCards.call(this, stickyHeader, group, isVirtual, tools);
+}
 
-	renderBackButton(headerBanner, "Back to wantlists", () => {
+// What an open wantlist shows: one wantlist, or all of them together ("All wanted").
+type OpenWantlist = Omit<WantlistGroup, "icon">;
+
+function renderWantlistHeader(this: MTGCollectionView, stickyHeader: HTMLElement, group: OpenWantlist, settings: DetailSettings | null) {
+	const titleInfo = renderDetailBanner(stickyHeader, group.cover.image, "Back to wantlists", () => {
 		this.openWantlistId = null;
 		this.wantlistCardFilterTokens = [];
 		this.wantlistCardFilterDraft = "";
@@ -1008,50 +1030,23 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 		this.wantlistBulkBarWasVisible = false;
 		this.render();
 	});
-
-	const titleRow = headerBanner.createDiv({ cls: "mtg-deck-title-row" });
-	const titleInfo = titleRow.createDiv({ cls: "mtg-title-info" });
-	// Opens the settings (WantlistSettingsModal) on clicking the title,
-	// instead of the original inline rename — explicitly requested, renaming
-	// remains accessible from this same window. openWantlistSettings is reused
-	// further down by menuBtn (the "..." button) to avoid duplicating the
-	// construction of the modal. isVirtual ("All Wanted") has no settings at
-	// all (no menuBtn either, see further down): title not clickable, as
-	// before.
-	const openWantlistSettings = () => {
-		if (isInbox) new InboxSettingsModal(this.app, this.plugin, this, group.id, "wantlist").open();
-		else new WantlistSettingsModal(this.app, this.plugin, this, group.id).open();
-	};
-	if (!isVirtual) {
-		const nameRow = titleInfo.createDiv({ cls: "mtg-detail-title-row" });
-		nameRow.createEl("h3", { cls: "mtg-detail-title", text: group.name });
-		nameRow.setAttribute("title", isInbox ? "Inbox settings" : "Wantlist settings");
-		nameRow.addEventListener("click", openWantlistSettings);
-	} else {
-		titleInfo.createEl("h3", { cls: "mtg-detail-title", text: group.name });
-	}
+	renderDetailTitle(titleInfo, group.name, settings);
 	renderDetailStats(
 		titleInfo,
 		`${formatCount(group.cards.length)} unique · ${formatCount(group.totalQty)} cards`,
 		formatMoney(group.totalValue, this.plugin.settings.priceCurrency)
 	);
+}
 
-	// "+ Add cards"/"Select cards"/"..." used to live on the title row, just
-	// above — moved here, to the right of the search bar, to gain vertical
-	// height (explicitly requested, annotated screenshot in support, same
-	// change as My Collection/My Decks).
-	// Everything under the title lives in ONE element, `toolsEl` (see renderListDetail): on a phone it moves to the top of the
-	// scrolling area and collapses while reading.
-	const toolsEl = stickyHeader.createDiv({ cls: "mtg-detail-tools" });
-	const searchActionsRow = toolsEl.createDiv({ cls: "mtg-detail-search-actions-row" });
-	const filterRow = searchActionsRow.createDiv({ cls: "mtg-collection-toolbar mtg-inline-filter-row" });
-	const actionsRow = searchActionsRow.createDiv({ cls: "mtg-detail-search-actions" });
-
-	const addBtn = actionsRow.createEl("button", {
-		text: "+ Add cards",
-		cls: "mtg-search-add-btn",
-	});
-	addBtn.addEventListener("click", () => {
+// The search bar, the buttons beside it, Group by / Sort by and the bulk bar. Returns what the cards below need.
+function renderWantlistTools(
+	this: MTGCollectionView,
+	stickyHeader: HTMLElement,
+	group: OpenWantlist,
+	isVirtual: boolean,
+	settings: DetailSettings | null
+) {
+	const { toolsEl, filterRow, actionsRow } = renderDetailToolbar(stickyHeader, () => {
 		if (isVirtual) {
 			this.openAddWantlistCardsModalWithListPicker();
 			return;
@@ -1059,13 +1054,7 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 		this.openAddWantlistCardsModal(group.id, group.name);
 	});
 
-	const selectModeBtn = actionsRow.createDiv({
-		cls: "mtg-tile-menu-btn mtg-tile-menu-btn-large",
-	});
-	if (this.wantlistSelectMode) selectModeBtn.addClass("is-active");
-	setIcon(selectModeBtn, this.wantlistSelectMode ? "x" : "square-mouse-pointer");
-	selectModeBtn.setAttribute("title", this.wantlistSelectMode ? "Exit select mode" : "Select cards");
-	selectModeBtn.addEventListener("click", () => {
+	renderSelectModeButton(actionsRow, this.wantlistSelectMode, () => {
 		this.wantlistSelectMode = !this.wantlistSelectMode;
 		if (!this.wantlistSelectMode) {
 			this.selectedWantlistCardIds.clear();
@@ -1074,12 +1063,7 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 		this.render();
 	});
 
-	if (!isVirtual) {
-		const menuBtn = actionsRow.createDiv({ cls: "mtg-tile-menu-btn mtg-tile-menu-btn-large" });
-		setIcon(menuBtn, "more-vertical");
-		menuBtn.setAttribute("title", isInbox ? "Inbox settings" : "Wantlist settings");
-		menuBtn.addEventListener("click", openWantlistSettings);
-	}
+	if (settings) renderToolButton(actionsRow, "more-vertical", settings.label, settings.open);
 	const priceOf = displayedPriceOf(this.plugin.settings.priceCurrency);
 	const filteredCards = group.cards.filter((c) =>
 		cardMatchesTokens(c, this.wantlistCardFilterTokens, this.wantlistCardFilterDraft, undefined, undefined, priceOf)
@@ -1113,6 +1097,18 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 		this.wantlistBulkBarWasVisible = false;
 	}
 
+	return { toolsEl, filteredCards };
+}
+
+// The scrolling part: the "Cards: …" title, then the groups and their rows, page by page.
+function renderWantlistCards(
+	this: MTGCollectionView,
+	stickyHeader: HTMLElement,
+	group: OpenWantlist,
+	isVirtual: boolean,
+	{ toolsEl, filteredCards }: ReturnType<typeof renderWantlistTools>
+) {
+	const wantlistId = group.id;
 	const renderSignature = JSON.stringify([
 		wantlistId,
 		this.wantlistCardFilterTokens,
@@ -1141,46 +1137,19 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 			this.wantlistSortReverse,
 			this.wantlistGroupReverse,
 			this.plugin.settings.lists,
-			// See the equivalent comment in renderListDetail.
+			// See the equivalent comment in renderListCards.
 			(c) => getCardPriceNumber(c, this.plugin.settings.priceCurrency)
 		);
 		this.cachedWantlistCardGroups = cardGroups;
 		this.lastWantlistDataSignature = dataSignature;
 	}
-	// Pinned "Recently Added" group — same principle as in renderListDetail
-	// (see its own, more detailed comment): recomputed on every render rather
-	// than cached with cardGroups, prepended (not excluded from its normal
-	// group) so that the existing pagination/navigation/rendering treat it for
-	// free, also displayed on "All Wanted" (recentlyAddedWantlistCardIds is a
-	// global session Set, not per wantlist), and only when the cards are
-	// grouped (wantlistGroupBy !== "none").
-	if (this.wantlistGroupBy !== "none") {
-		const recentIds = this.plugin.recentlyAddedWantlistCardIds;
-		if (recentIds.size > 0) {
-			const filteredById = new Map(filteredCards.map((c) => [c.id, c]));
-			const recentCards = Array.from(recentIds)
-				.reverse()
-				.map((id) => filteredById.get(id))
-				.filter((c): c is WantlistCard => !!c);
-			if (recentCards.length > 0) {
-				cardGroups = [
-					{ label: "Recently added", isRecentlyAdded: true, cards: recentCards },
-					...cardGroups,
-				];
-			}
-		}
-	}
+	cardGroups = withRecentlyAdded(cardGroups, filteredCards, this.plugin.recentlyAddedWantlistCardIds, this.wantlistGroupBy);
 	const visibleGroups = sliceGroupsForRender(cardGroups, this.wantlistRenderLimit);
 	const fullGroupCardsByLabel = new Map(cardGroups.map((g) => [g.label, g.cards]));
 	const navOrder = cardGroups.flatMap((g) => g.cards);
 	this.navOrderForWantlistClick = navOrder;
 
-	// See the equivalent comment in renderListDetail.
-	const scrollArea = this.bodyEl.createDiv({ cls: "mtg-detail-scroll-area" });
-	scrollArea.addEventListener("scroll", () => this.handleScrollAreaScroll(scrollArea));
-	setupPanelScrollFade(scrollArea);
-	// Phone only: the rows under the title go to the top of this area and collapse while reading.
-	this.attachDetailTools(toolsEl, stickyHeader, scrollArea, this.wantlistSelectMode);
+	const scrollArea = createDetailScrollArea(this, toolsEl, stickyHeader, this.wantlistSelectMode);
 	// Titre "Cards: …" — voir renderCardsCountTitle (shared-render-helpers.ts).
 	renderCardsCountTitle(
 		scrollArea,
@@ -1200,7 +1169,7 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 
 	if (filteredCards.length === 0) {
 		// A search with no results is not an empty wantlist — see the equivalent
-		// comment in renderListDetail.
+		// comment in renderListCards.
 		list.createEl("p", {
 			text:
 				group.cards.length > 0
@@ -1214,6 +1183,9 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 
 	this.lastRenderedWantlistGroupLabels = cardGroups.filter((g) => g.label).map((g) => g.label);
 
+	// The pinned "Recently added" copy of a card has a key of its own, see renderGroupRows.
+	const rowKey = (card: WantlistCard, g: CardGroup<WantlistCard>) => (g.isRecentlyAdded ? `recent:${card.id}` : card.id);
+	const viewMode = () => phoneAwareViewMode(this.wantlistViewMode);
 	visibleGroups.forEach((cardGroup) => {
 		if (cardGroup.isTokens) {
 			renderTokensCountTitle(
@@ -1227,147 +1199,35 @@ export function renderWantlistDetail(this: MTGCollectionView, wantlistId: string
 		const isCollapsed = cardGroup.label ? this.wantlistCollapsedGroups.has(cardGroup.label) : false;
 
 		if (cardGroup.label) {
-			const headerEl = list.createDiv({ cls: "mtg-group-header" });
-			if (isCollapsed) headerEl.addClass("is-group-collapsed");
-			if (this.wantlistGroupBy === "color") {
-				const hex =
-					GROUP_LABEL_HEX[cardGroup.label] ??
-					(cardGroup.label.includes("/") ? GROUP_LABEL_HEX.Multicolor : undefined);
-				if (hex) {
-					headerEl.addClass("mtg-group-header-colored");
-					headerEl.style.setProperty("--mtg-group-color", hex);
-				}
-			}
-
-			const fullGroupCards = fullGroupCardsByLabel.get(cardGroup.label) ?? cardGroup.cards;
-			const allSelected =
-				fullGroupCards.length > 0 &&
-				fullGroupCards.every((c) => this.selectedWantlistCardIds.has(c.id));
-			const selectGroupBtn = headerEl.createDiv({ cls: "mtg-group-header-select-btn" });
-			if (allSelected) selectGroupBtn.addClass("is-checked");
-			setIcon(selectGroupBtn, allSelected ? "square-check" : "square");
-			selectGroupBtn.setAttribute(
-				"title",
-				allSelected ? "Deselect all cards in this group" : "Select all cards in this group"
-			);
-			selectGroupBtn.addEventListener("click", (evt) => {
-				evt.stopPropagation();
-				this.wantlistSelectMode = true;
-				if (allSelected) {
-					fullGroupCards.forEach((c) => this.selectedWantlistCardIds.delete(c.id));
-				} else {
-					fullGroupCards.forEach((c) => this.selectedWantlistCardIds.add(c.id));
-				}
-				this.render();
-			});
-
-			const centerEl = headerEl.createDiv({ cls: "mtg-group-header-center" });
-			if (cardGroup.colorKeys) {
-				const iconsEl = centerEl.createSpan({ cls: "mtg-group-header-icons" });
-				cardGroup.colorKeys.forEach((letter) => {
-					const iconEl = iconsEl.createSpan({ cls: "mtg-group-header-icon" });
-					void this.plugin.getManaSymbolSvg(letter).then((svg) => {
-						if (!svg) return;
-						setSvgMarkup(iconEl, svg);
-						const svgEl = iconEl.querySelector("svg");
-						if (svgEl) {
-							svgEl.setAttribute("width", "34");
-							svgEl.setAttribute("height", "34");
-						}
-					});
-				});
-			} else if (cardGroup.manaValueKey !== undefined) {
-				const iconEl = centerEl.createSpan({ cls: "mtg-group-header-icon" });
-				const labelEl = centerEl.createSpan({ cls: "mtg-group-header-label" });
-				void this.plugin.getManaSymbolSvg(String(Math.round(cardGroup.manaValueKey))).then((svg) => {
-					if (!svg) {
-						labelEl.setText(cardGroup.label);
-						return;
-					}
-					setSvgMarkup(iconEl, svg);
-					const svgEl = iconEl.querySelector("svg");
-					if (svgEl) {
-						svgEl.setAttribute("width", "34");
-						svgEl.setAttribute("height", "34");
-					}
-				});
-			} else if (cardGroup.setCodeKey) {
-				const iconEl = centerEl.createSpan({ cls: "mtg-group-header-icon" });
-				centerEl.createSpan({ cls: "mtg-group-header-label", text: cardGroup.label });
-				void this.plugin.getSetIconSvg(cardGroup.setCodeKey).then((svg) => {
-					if (!svg) return;
-					setSvgMarkup(iconEl, svg);
-					applySvgColor(iconEl, "#ffffff");
-					const svgEl = iconEl.querySelector("svg");
-					if (svgEl) {
-						svgEl.setAttribute("width", "22");
-						svgEl.setAttribute("height", "22");
-					}
-				});
-			} else if (cardGroup.isRecentlyAdded) {
-				// See the same branch in renderListDetail — local Lucide icon, no network
-				// fetch needed.
-				const iconEl = centerEl.createSpan({ cls: "mtg-group-header-icon" });
-				setIcon(iconEl, "clock");
-				centerEl.createSpan({ cls: "mtg-group-header-label", text: cardGroup.label });
-			} else {
-				centerEl.createSpan({ cls: "mtg-group-header-label", text: cardGroup.label });
-			}
-
-			const rightEl = headerEl.createDiv({ cls: "mtg-group-header-right" });
-			const totalQty = fullGroupCards.reduce((s, c) => s + c.count, 0);
-			rightEl.createSpan({
-				cls: "mtg-group-header-count",
-				text: `${formatCount(fullGroupCards.length)} unique · ${formatCount(totalQty)} ${totalQty === 1 ? "card" : "cards"}`,
-			});
-			const chevronEl = rightEl.createDiv({ cls: "mtg-group-header-chevron" });
-			setIcon(chevronEl, "chevron-down");
-
-			headerEl.addEventListener("click", (evt) => {
-				if ((evt.target as HTMLElement).closest(".mtg-group-header-select-btn")) return;
-				const nowCollapsed = !this.wantlistCollapsedGroups.has(cardGroup.label);
-				if (nowCollapsed) this.wantlistCollapsedGroups.add(cardGroup.label);
-				else this.wantlistCollapsedGroups.delete(cardGroup.label);
-				headerEl.toggleClass("is-group-collapsed", nowCollapsed);
-				this.toggleGroupRows(list, headerEl, groupRows, nowCollapsed, phoneAwareViewMode(this.wantlistViewMode));
+			renderGroupHeader(this, list, cardGroup, {
+				groupCards: fullGroupCardsByLabel.get(cardGroup.label) ?? cardGroup.cards,
+				tintByColor: this.wantlistGroupBy === "color",
+				isCollapsed,
+				collapsedGroups: this.wantlistCollapsedGroups,
+				selected: this.selectedWantlistCardIds,
+				idOf: (card) => card.id,
+				enterSelectMode: () => {
+					this.wantlistSelectMode = true;
+				},
+				rows: groupRows,
+				viewMode,
 			});
 		}
 
-		cardGroup.cards.forEach((card) => {
-			const rowOuter = list.createDiv({ cls: "mtg-card-row-outer" });
-			groupRows.push(rowOuter);
-			if (isCollapsed) {
-				rowOuter.addClass("mtg-hidden");
-				if (phoneAwareViewMode(this.wantlistViewMode) !== "table") rowOuter.addClass("mtg-row-collapsed");
-			}
-
-			const isSelected = this.selectedWantlistCardIds.has(card.id);
-			const signature = this.wantlistCardRowSignature(card, isSelected);
-			// Same "recent:" key as cachedListRowElements (see its own, more detailed
-			// comment): a recently added card appears both in this pinned group and in
-			// its normal group, a cache keyed only by card.id would otherwise make the
-			// same DOM node shared between the two places.
-			const cacheKey = cardGroup.isRecentlyAdded ? `recent:${card.id}` : card.id;
-			const cached = this.cachedWantlistRowElements.get(cacheKey);
-			const row =
-				cached && cached.signature === signature
-					? cached.el
-					: phoneAwareViewMode(this.wantlistViewMode) === "card"
-					  ? this.buildWantlistCardTile(card, isSelected)
-					  : this.buildWantlistCardRow(card, isSelected);
-			if (!cached || cached.signature !== signature) {
-				this.cachedWantlistRowElements.set(cacheKey, { signature, el: row });
-			}
-			rowOuter.appendChild(row);
+		renderGroupRows(list, cardGroup, {
+			rows: groupRows,
+			isCollapsed,
+			viewMode,
+			isSelected: (card) => this.selectedWantlistCardIds.has(card.id),
+			cache: this.cachedWantlistRowElements,
+			keyOf: rowKey,
+			signature: (card, isSelected) => this.wantlistCardRowSignature(card, isSelected),
+			row: (card, isSelected) => this.buildWantlistCardRow(card, isSelected),
+			tile: (card, isSelected) => this.buildWantlistCardTile(card, isSelected),
 		});
 	});
 
-	const liveWantlistRowIds = new Set(
-		cardGroups.flatMap((g) => g.cards.map((c) => (g.isRecentlyAdded ? `recent:${c.id}` : c.id)))
-	);
-	for (const id of this.cachedWantlistRowElements.keys()) {
-		if (!liveWantlistRowIds.has(id)) this.cachedWantlistRowElements.delete(id);
-	}
+	pruneRowCache(this.cachedWantlistRowElements, cardGroups, rowKey);
 
 	// navOrder.length (not filteredCards.length): see the twin comment in
 	// collection-render.ts — the pinned "Recently Added" group doubles each

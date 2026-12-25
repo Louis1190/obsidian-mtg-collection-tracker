@@ -394,15 +394,45 @@ export function parseOwnedValue(raw: string | undefined): boolean | undefined {
 // read (a "05/06/2026" cannot be told from the 5th of June or the 6th of May, so it is not guessed), the time of day is optional,
 // and what cannot be a real entry date is ignored (undefined: the importer then uses the moment of the import): a date before
 // Magic existed, and one in the future, which is clamped to `now` instead (a clock that is a little behind is not an error).
-const EARLIEST_DATE_ADDED = Date.UTC(1993, 0, 1);
+const EARLIEST_DATE_ADDED = new Date(1993, 0, 1).getTime();
 const ISO_DATE_PATTERN =
 	/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:[01]\d):?[0-5]\d)?)?$/;
 export function parseDateAddedValue(raw: string | undefined, now: number): number | undefined {
 	const v = (raw ?? "").trim();
 	if (!ISO_DATE_PATTERN.test(v)) return undefined;
-	const t = Date.parse(v.replace(" ", "T"));
+	// A day without a time is that day here: Date.parse alone takes it for midnight UTC, the evening before in the Americas.
+	const t = Date.parse(v.length === 10 ? `${v}T00:00:00` : v.replace(" ", "T"));
 	if (Number.isNaN(t) || t < EARLIEST_DATE_ADDED) return undefined;
 	return Math.min(t, now);
+}
+
+// Which printing a line of an imported file takes among Scryfall's answers, newest first: the newest one a person can
+// HOLD. A set shown before it is out, or a printing that exists online only, is passed over (it has no price; on
+// 2026-12-13 "20 Forest" took a set of April 2027). Among those, the card of the very name written comes first: a
+// reversible printing ("Island // Island") also answers to "Island". When nothing can be held yet (a card of a set to
+// come, asked by its set), Scryfall's answer is taken as before. `today` is this device's day, "2026-12-13".
+export function pickImportedPrinting<C extends { name: string; released_at?: string; digital?: boolean }>(
+	cards: readonly C[],
+	name: string,
+	today: string
+): C | undefined {
+	const wanted = name.toLowerCase();
+	const named = (c: C) => c.name.toLowerCase() === wanted;
+	const held = (c: C) => !c.digital && !((c.released_at ?? "") > today);
+	return cards.find((c) => named(c) && held(c)) ?? cards.find(held) ?? cards.find(named) ?? cards[0];
+}
+
+// The other direction, for the plugin's own CSV exports: this device's local time with no zone, as parseDateAddedValue
+// reads it, so the day written in the file is the day the plugin shows. To the second. "" for a row with no usable date
+// (toISOString would throw on one and fail the whole export).
+export function formatDateAddedValue(timestamp: number | undefined): string {
+	const d = new Date(timestamp || NaN);
+	if (Number.isNaN(d.getTime())) return "";
+	const two = (n: number) => String(n).padStart(2, "0");
+	return (
+		`${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}` +
+		`T${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`
+	);
 }
 
 // Limited Edition Alpha (1993) had visibly more rounded corners than the

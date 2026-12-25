@@ -1,3 +1,4 @@
+import type { Finish } from "./card-model";
 import type { DeckCardCategory } from "./data-model";
 
 
@@ -10,6 +11,8 @@ export interface ParsedDecklistLine {
 	name: string;
 	setCode?: string;
 	collectorNumber?: string;
+	// From a "*F*" (foil) or "*E*" (etched) mark; absent without one.
+	finish?: Finish;
 	category: DeckCardCategory;
 	// See the header comment above — never true at the same time as a category
 	// other than "mainboard" (no Commander marker recognized here ever sets
@@ -69,6 +72,7 @@ interface ParsedCardLine {
 	name: string;
 	setCode?: string;
 	collectorNumber?: string;
+	finish?: Finish;
 	bracketRole?: BoardRole;
 }
 
@@ -88,17 +92,21 @@ function parseDecklistCardLine(line: string): ParsedCardLine | null {
 		if (BRACKET_ROLE[key]) bracketRole = BRACKET_ROLE[key];
 	}
 
-	// Archidekt foil/etched marker ("*F*", "*E*"…): dropped, NOT interpreted, so
-	// a card imported from a decklist never comes out foil or etched. (The first
-	// reason, "a deck card has no finish field", no longer holds since
-	// 2026-08-25: reading the marker would be a change of behavior, not made.)
-	rest = rest.replace(/\s*\*[A-Za-z]+\*\s*$/, "").trim();
+	// Marks between asterisks at the end of the line: "*F*" is foil, "*E*" is etched. Any other is dropped.
+	let finish: Finish | undefined;
+	let mark: RegExpMatchArray | null;
+	while ((mark = rest.match(/\s*\*([A-Za-z]+)\*\s*$/))) {
+		const letter = mark[1].toUpperCase();
+		if (letter === "F") finish = "foiled";
+		else if (letter === "E") finish = "etched";
+		rest = rest.slice(0, mark.index).trim();
+	}
 
-	// Leading quantity ("1x", "4 "…) — 1 by default if absent (a line with no
+	// Leading quantity ("1x", "4 ", and "1 - " of this plugin's own export…) — 1 by default if absent (a line with no
 	// explicit quantity, e.g. a simple "one card per line" export without a
 	// counter, remains a single card).
 	let quantity = 1;
-	const qtyMatch = rest.match(/^(\d+)\s*[xX]?\s+(.+)$/);
+	const qtyMatch = rest.match(/^(\d+)\s*[xX]?\s+(?:-\s+)?(.+)$/);
 	if (qtyMatch) {
 		quantity = Math.max(1, parseInt(qtyMatch[1], 10) || 1);
 		rest = qtyMatch[2].trim();
@@ -124,7 +132,7 @@ function parseDecklistCardLine(line: string): ParsedCardLine | null {
 	const name = rest.trim();
 	if (!name) return null;
 
-	return { quantity, name, setCode, collectorNumber, bracketRole };
+	return { quantity, name, setCode, collectorNumber, finish, bracketRole };
 }
 
 // An internal working line, before the final pass ("last block = Commander"
@@ -176,6 +184,14 @@ export function parseDecklistText(text: string): ParsedDecklist {
 		}
 		justSawAboutHeader = false;
 
+		// "# <name>" above each list of this plugin's export of several of them: a title, not a card. It is never read
+		// as a section (a list may be called "Commander"), and it counts as a header for the last-block rule below, or a
+		// short last list would be taken for the Commander.
+		if (line.startsWith("#")) {
+			sawAnyHeader = true;
+			continue;
+		}
+
 		// A "// …" comment can also serve as a section header (a convention seen
 		// in several decklist exports/imports) — handled exactly like the line it
 		// comments once the "//" is removed.
@@ -222,6 +238,7 @@ export function parseDecklistText(text: string): ParsedDecklist {
 			name: parsed.name,
 			setCode: parsed.setCode,
 			collectorNumber: parsed.collectorNumber,
+			finish: parsed.finish,
 			category: role.category,
 			isCommander: role.isCommander,
 			blockIndex,

@@ -1,3 +1,4 @@
+import { NAMES_FILE, NAMES_NOTE } from "../core/card-names-files";
 import { cacheConflictCopies } from "../core/conflict-copies";
 import type MTGCollectionPlugin from "../plugin";
 import { CARDMARKET_ID_CACHE_FILENAME } from "./cardbase-cache";
@@ -12,6 +13,7 @@ import {
 	PRINT_LANGUAGES_CACHE_FILENAME,
 	SCRYFALL_IMMUTABLE_CACHE_FILENAME,
 } from "./scryfall-cache";
+import { BRACKET_COMBOS_CACHE_FILENAME, BRACKET_LISTS_CACHE_FILENAME } from "./bracket";
 
 /* -------------------------------------------------------------------------- */
 /*  Housekeeping of the plugin's own folder (audit of 2026-11-15, lot 3).      */
@@ -31,7 +33,11 @@ export const REGENERABLE_CACHE_FILES: ReadonlySet<string> = new Set([
 	PRINTED_IMAGES_CACHE_FILENAME,
 	SET_SIZES_CACHE_FILENAME,
 	SET_OUTLINES_CACHE_FILENAME,
+	BRACKET_LISTS_CACHE_FILENAME,
+	BRACKET_COMBOS_CACHE_FILENAME,
 	...Object.values(SUMMARY_CACHE_FILES),
+	NAMES_FILE,
+	NAMES_NOTE,
 ]);
 
 // Deletes the Syncthing conflict copies of the caches (core/conflict-copies.ts says why they pile up). Silent and never

@@ -128,6 +128,7 @@ describe("parseDecklistText", () => {
 			name: "Sol Ring",
 			setCode: "c21",
 			collectorNumber: "263",
+			finish: "foiled",
 			category: "mainboard",
 			isCommander: true,
 		});
@@ -243,5 +244,36 @@ describe("parseDecklistText", () => {
 	it("returns empty results for empty input", () => {
 		expect(parseDecklistText("")).toEqual({ lines: [], unparsedLines: [] });
 		expect(parseDecklistText("   \n  \n")).toEqual({ lines: [], unparsedLines: [] });
+	});
+});
+
+describe("parseDecklistText: finish marks", () => {
+	const read = (line: string) => parseDecklistText(line).lines[0];
+
+	it.each([
+		["1 Sol Ring *F*", "foiled"],
+		["1 Sol Ring (C21) 263 *E*", "etched"],
+		["1x Sol Ring (C21) 263 *f* [Ramp] ^MyLabel,#ff0000^", "foiled"],
+		["1 Sol Ring *F* *A*", "foiled"],
+	])("reads %s", (line, finish) => {
+		expect(read(line)).toMatchObject({ name: "Sol Ring", finish });
+	});
+
+	it("leaves a line without a mark, or with one it does not know, without a finish", () => {
+		expect(read("1 Sol Ring").finish).toBeUndefined();
+		expect(read("1 Sol Ring *A*")).toMatchObject({ name: "Sol Ring", finish: undefined });
+	});
+});
+
+describe("parseDecklistText: this plugin's own TXT export", () => {
+	it("reads '2 - Name'", () => {
+		const { lines } = parseDecklistText("2 - Sol Ring\n10 - +2 Mace");
+		expect(lines.map((l) => [l.quantity, l.name])).toEqual([[2, "Sol Ring"], [10, "+2 Mace"]]);
+	});
+
+	it("skips the title of each list of a combined file, and takes no card of a short last list for a Commander", () => {
+		const { lines, unparsedLines } = parseDecklistText("# Commander\n1 - Sol Ring\n\n# Spares\n1 - Negate");
+		expect(unparsedLines).toEqual([]);
+		expect(lines.map((l) => [l.name, l.isCommander])).toEqual([["Sol Ring", false], ["Negate", false]]);
 	});
 });

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+	withRecentlyAdded,
 	effectiveViewMode,
 	viewModeClass,
 	primaryType,
@@ -753,5 +754,31 @@ describe("groupAndSortWithTokensLast", () => {
 		const sliced = sliceGroupsForRender(groups, 4);
 		expect(sliced[1].isTokens).toBe(true);
 		expect(sliced[1].cards).toHaveLength(1);
+	});
+});
+
+describe("withRecentlyAdded", () => {
+	const card = (id: string) => ({ id });
+	const groups = () => [{ label: "Common", cards: [card("a"), card("b"), card("c")] }];
+	const all = [card("a"), card("b"), card("c")];
+
+	it("pins the recent cards first, the latest first, and leaves them in their own group", () => {
+		const out = withRecentlyAdded(groups(), all, new Set(["a", "c"]), "rarity");
+		expect(out.map((g) => g.label)).toEqual(["Recently added", "Common"]);
+		expect(out[0].isRecentlyAdded).toBe(true);
+		expect(out[0].cards.map((c) => c.id)).toEqual(["c", "a"]);
+		expect(out[1].cards.map((c) => c.id)).toEqual(["a", "b", "c"]);
+	});
+
+	it("shows only the recent cards the search keeps", () => {
+		const out = withRecentlyAdded(groups(), [card("b")], new Set(["a", "b", "z"]), "rarity");
+		expect(out[0].cards.map((c) => c.id)).toEqual(["b"]);
+	});
+
+	it("adds no group for a flat list, for none added, or for none of them shown", () => {
+		const before = groups();
+		expect(withRecentlyAdded(before, all, new Set(["a"]), "none")).toBe(before);
+		expect(withRecentlyAdded(before, all, new Set(), "rarity")).toBe(before);
+		expect(withRecentlyAdded(before, [], new Set(["a"]), "rarity")).toBe(before);
 	});
 });

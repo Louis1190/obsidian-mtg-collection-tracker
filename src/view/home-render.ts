@@ -33,7 +33,12 @@ import {
 	moverOwnershipKey,
 	moverNativeCurrency,
 	getMoverPriceDisplay,
+	formatAsOfShort,
 } from "../core/market-movers";
+import { computeCollectionMovers, type CollectionMover } from "../core/collection-movers";
+import { PRICE_TREND_DAYS } from "../core/price-trend";
+import type { PriceSummary } from "../core/price-summary";
+import { dateOfDay } from "../core/price-history";
 import type { MoverConvert } from "../core/market-movers";
 import { getDeckSizeStatus } from "../core/deck-stats";
 import {
@@ -179,6 +184,8 @@ export function renderHomeSection(this: MTGCollectionView) {
 	insightsGrid.addClass("mtg-home-halves");
 	const currency = this.plugin.settings.priceCurrency;
 	this.renderHomeValueHistory(insightsGrid);
+	// Beside the curve it explains (two columns from 576px of section width).
+	this.renderHomeOwnMovers(insightsGrid);
 	this.renderHomeRecentCarousel(insightsGrid, {
 		icon: "trophy",
 		title: "Top value",
@@ -973,7 +980,7 @@ export function renderHomeMarketTrends(this: MTGCollectionView, container: HTMLE
 			if (owned) {
 				this.openCollectionCardDetailById(owned.id);
 			} else {
-				new CardPreviewModal(this.app, this.plugin, mover, snapshot).open();
+				new CardPreviewModal(this.app, this.plugin, this, mover, snapshot).open();
 			}
 		});
 	};
@@ -1180,10 +1187,116 @@ export function renderHomeValueHistory(this: MTGCollectionView, container: HTMLE
 	draw();
 }
 
+const OWN_MOVERS_TALL_ROWS = 4;
+
+export function renderHomeOwnMovers(this: MTGCollectionView, container: HTMLElement) {
+	const plugin = this.plugin;
+	const currency = plugin.settings.priceCurrency;
+	if (plugin.settings.collection.length === 0) return;
+	const known = plugin.peekPriceSummary(currency);
+	if (known === null) return;
+
+	const body = makeHomeBlock(container, "trending-up", "Your movers", { cls: "mtg-home-own-movers" });
+	const block = body.parentElement;
+
+	const addRow = (list: HTMLElement, mover: CollectionMover<CollectionCard>, up: boolean) => {
+		const card = mover.card;
+		const direction = up ? "is-up" : "is-down";
+		const rowEl = list.createDiv({ cls: "mtg-home-trends-row" });
+		this.renderThumbWithBadge(rowEl, plugin.cardDisplayImage(card), card.setCode, card.rarity, finishHasFoilLook(card.finish));
+
+		const bodyEl = rowEl.createDiv({ cls: "mtg-home-trends-row-body" });
+		const headEl = bodyEl.createDiv({ cls: "mtg-home-trends-row-head" });
+		headEl.createDiv({ cls: "mtg-home-trends-row-name", text: plugin.cardDisplayName(card) });
+		const changeEl = headEl.createDiv({ cls: `mtg-home-trends-row-change ${direction}` });
+		setIcon(changeEl.createSpan({ cls: "mtg-home-trends-row-change-icon" }), up ? "arrow-up" : "arrow-down");
+		changeEl.createSpan({ text: formatSignedMoney(mover.change / 100, currency) });
+
+		const lineEl = bodyEl.createDiv({ cls: "mtg-home-trends-row-line" });
+		lineEl.createDiv({ cls: "mtg-home-trends-row-set", text: `${card.setCode.toUpperCase()} #${card.collectorNumber}` });
+		lineEl.createDiv({
+			cls: `mtg-home-trends-row-delta ${direction}`,
+			text: `${mover.percent > 0 ? "+" : ""}${groupThousands(mover.percent.toFixed(1))}%`,
+		});
+
+		// What the amount is made of: the copies and what each one moved. The finish when it is not the plain one.
+		const meta: string[] = [];
+		if (card.finish !== "regular") meta.push(getFinishLabel(card.finish));
+		if (mover.copies > 1) {
+			meta.push(`${formatCount(mover.copies)} copies, ${formatSignedMoney((mover.now - mover.before) / 100, currency)} each`);
+		}
+		if (meta.length > 0) bodyEl.createDiv({ cls: "mtg-home-trends-row-meta", text: meta.join(" · ") });
+
+		rowEl.addEventListener("click", () => this.openCollectionCardDetailById(card.id));
+	};
+
+	const draw = (summary: PriceSummary) => {
+		// Read at draw time: the summary may come after a backup was restored, which replaces the settings object.
+		const movers = computeCollectionMovers(plugin.settings.collection, currency, (request) =>
+			summary.pairOf(request.scryfallId, request.finish)
+		);
+		if (movers.rises.length === 0 && movers.falls.length === 0) {
+			block?.remove();
+			return;
+		}
+		body.empty();
+		// Four rows or more: as tall as "Collection value" and "Top value" one above the other, so in two columns it stands
+		// beside both (styles.css, .mtg-home-own-movers-tall) instead of stretching the curve's block to its own height.
+		block?.toggleClass("mtg-home-own-movers-tall", Math.max(movers.rises.length, movers.falls.length) >= OWN_MOVERS_TALL_ROWS);
+		const sides = [
+			{ key: "rises", label: "Rises", up: true, rows: movers.rises, none: `None of your cards rose over these ${PRICE_TREND_DAYS} days.` },
+			{ key: "falls", label: "Falls", up: false, rows: movers.falls, none: `None of your cards fell over these ${PRICE_TREND_DAYS} days.` },
+		] as const;
+		// The side chosen last, unless it has nothing to show and the other has.
+		let active: "rises" | "falls" = this.homeOwnMoversTab;
+		if (movers[active].length === 0) active = active === "rises" ? "falls" : "rises";
+
+		const tabs = body.createDiv({ cls: "mtg-home-own-movers-tabs mtg-home-trends-period-tabs" });
+		const stack = body.createDiv({ cls: "mtg-home-own-movers-stack" });
+		const parts: { key: "rises" | "falls"; tab: HTMLElement; list: HTMLElement }[] = [];
+		const show = (key: "rises" | "falls") => {
+			for (const part of parts) {
+				part.tab.toggleClass("is-active", part.key === key);
+				part.list.toggleClass("is-active", part.key === key);
+			}
+		};
+		for (const side of sides) {
+			const tab = tabs.createEl("button", { cls: "mtg-home-trends-period-btn", text: side.label });
+			const list = stack.createDiv({ cls: "mtg-home-own-movers-list" });
+			if (side.rows.length === 0) list.createDiv({ cls: "mtg-home-own-movers-none", text: side.none });
+			for (const mover of side.rows) addRow(list, mover, side.up);
+			parts.push({ key: side.key, tab, list });
+			tab.addEventListener("click", () => {
+				this.homeOwnMoversTab = side.key;
+				show(side.key);
+			});
+		}
+		show(active);
+
+		const market = currency === "eur" ? "Cardmarket" : "TCGplayer";
+		body.createDiv({
+			cls: "mtg-home-value-note",
+			text: `${market} prices, over the ${PRICE_TREND_DAYS} days to ${formatAsOfShort(dateOfDay(summary.asOfDay), Date.now())}. All your copies of a card count together.`,
+		});
+	};
+
+	if (known) {
+		draw(known);
+		return;
+	}
+	setIcon(body.createDiv({ cls: "mtg-price-history-loading" }), "loader-2");
+	void plugin.loadPriceSummary(currency).then((summary) => {
+		// Home is rebuilt by every render(): a block that left the page has nothing more to do.
+		if (!body.isConnected) return;
+		if (summary) draw(summary);
+		else block?.remove();
+	});
+}
+
 export function renderHomeBreakdown(this: MTGCollectionView, container: HTMLElement) {
 	const currency = this.plugin.settings.priceCurrency;
 	const cards = this.plugin.settings.collection;
-	const body = makeHomeBlock(container, "palette", "Breakdown");
+	const body = makeHomeBlock(container, "chart-pie", "Breakdown");
 
 	const tabs = availableBreakdowns(cards);
 	let active: BreakdownKey = tabs.includes(this.homeBreakdownTab) ? this.homeBreakdownTab : "color";

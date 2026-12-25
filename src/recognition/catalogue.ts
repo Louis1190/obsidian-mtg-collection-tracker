@@ -149,3 +149,70 @@ export function buildSetScopeIndex(
 	}
 	return buildNameIndex(strings, owners);
 }
+
+/** A list of names parsed and indexed, ready to read with. */
+export interface LoadedCatalogue {
+	rows: CatalogueRow[];
+	index: NameIndex;
+	/** the same catalogue, only the names of 3 to 5 letters (read by their own reader) */
+	shortIndex: NameIndex;
+	/** the row of each card by its lower-cased English name (and by each face of a double name) */
+	rowByName: Map<string, number>;
+}
+
+export function loadCatalogue(tsv: string, languages: readonly CatalogueLanguage[]): LoadedCatalogue {
+	const rows = parseCatalogue(tsv);
+	return { rows, index: catalogueIndex(rows, languages), shortIndex: shortNameIndex(rows, languages), rowByName: rowIndexByName(rows) };
+}
+
+/** A list downloaded since the plugin was built: asked for one of a later day than `after`, null when there is none. Never throws. */
+export type NamesSource = (after: string) => Promise<{ date: string; text: string } | null>;
+
+/** A downloaded list this many cards shorter than the built-in one is not read with: names are only ever added, bar a few renamed. */
+export const NAMES_SLACK = 500;
+
+/**
+ * Which list of names is read with: the one built into the plugin, or a later one downloaded since. The source is asked at each use, so a list that arrives while the plugin runs is taken at the
+ * next photo; a source that has nothing newer costs the reading of a small note.
+ */
+export class CatalogueChoice {
+	source: NamesSource | null = null;
+	private held: { date: string; catalogue: LoadedCatalogue } | null = null;
+	/** the day of a list that was refused: not asked for again */
+	private refused = "";
+	private queue: Promise<unknown> = Promise.resolve();
+
+	constructor(
+		private readonly builtIn: { date: string; cards: number; languages: readonly CatalogueLanguage[]; text: () => Promise<string> },
+	) {}
+
+	/** The day of the names in use (the built-in ones until something has been loaded). */
+	get date(): string {
+		return this.held?.date ?? this.builtIn.date;
+	}
+
+	/** The list to read with; one caller at a time, so it is never parsed twice. A failure is not kept. */
+	get(): Promise<LoadedCatalogue> {
+		const next = this.queue.then(() => this.pick());
+		this.queue = next.catch(() => {});
+		return next;
+	}
+
+	/** Lets the list go (about 35 000 names and their indexes). */
+	drop(): void {
+		this.held = null;
+	}
+
+	private async pick(): Promise<LoadedCatalogue> {
+		const have = this.date;
+		const newer = this.source ? await this.source(this.refused > have ? this.refused : have) : null;
+		if (newer) {
+			const catalogue = loadCatalogue(newer.text, this.builtIn.languages);
+			if (catalogue.rows.length >= this.builtIn.cards - NAMES_SLACK) this.held = { date: newer.date, catalogue };
+			else this.refused = newer.date;
+		}
+		if (!this.held) this.held = { date: this.builtIn.date, catalogue: loadCatalogue(await this.builtIn.text(), this.builtIn.languages) };
+		return this.held.catalogue;
+	}
+}
+

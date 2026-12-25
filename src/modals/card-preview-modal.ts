@@ -1,154 +1,466 @@
-import { App, Modal, setIcon } from "obsidian";
+import { App, Modal, Notice, setIcon } from "obsidian";
 import type MTGCollectionPlugin from "../plugin";
-import { applyModalOpenAnimation, addModalCloseButton } from "../ui/modal-animation";
+import type { MTGCollectionView } from "../view";
 import type { CardbaseMover } from "../api/cardbase";
 import { CARDBASE_VENDOR_LABELS, CARDBASE_FINISH_LABELS } from "../api/cardbase";
-import type { ScryfallImmutableSnapshot } from "../api/scryfall";
-import { buildCardTextInfo, getImageUrl } from "../api/scryfall";
-import { renderManaCostIcons, renderTextWithManaSymbols, renderCardDescriptionFaces } from "../ui/card-detail-fx";
-import { formatMoney } from "../core/price";
+import {
+	applySvgColor,
+	fetchScryfallCollection,
+	getArtCropUrl,
+	getImageUrl,
+	getRarityColor,
+	type ScryfallCard,
+	type ScryfallImmutableSnapshot,
+} from "../api/scryfall";
+import { artworkUrl, finishHasFoilLook, isAlphaSet, type Finish } from "../core/card-model";
+import { cardManaCost } from "../core/card-faces";
+import { getDeckCardFinish, isDeckCardOwned } from "../core/data-model";
+import { formatCardPrice, formatMoney, groupByWantlist, toDeckPricedCard, type PricedCard } from "../core/price";
 import { groupThousands } from "../core/number-format";
-// RARITY_SOLID_COLORS (not RARITY_COLORS/getRarityColor, api/scryfall.ts —
-// verified via a harness against real Obsidian light theme before shipping,
-// see that constant's own comment): getRarityColor's "common" is pure
-// white, correct for the small icon badge it was designed for, but
-// invisible here where the rarity shows as a plain colored word.
-import { RARITY_SOLID_COLORS } from "../core/deck-stats";
+import {
+	BackgroundCrossfader,
+	arrangePanelForArt,
+	ensureCloseButton,
+	moveNavHeaderBelowArt,
+	renderArtCredit,
+	renderLoadingDots,
+	setupCardTilt,
+	setupDoubleFacedFlip,
+	setupPanelScrollFade,
+	setupSplitCardRotation,
+	usesArtHeader,
+	type ArtCredit,
+} from "../ui/card-detail-fx";
+import { applyCardWindowLayout, markCardWithTwoNames, watchCardWindowLayout } from "../ui/card-window-layout";
+import { addFullCardButton, resolveFullCardUrl } from "../ui/full-card-view";
+import { applyModalOpenAnimation, closeModalAnimated } from "../ui/modal-animation";
+import { setSvgMarkup } from "../ui/svg-markup";
+import { SelectListModal } from "./add-cards-modal";
+import {
+	renderCardDescriptionBox,
+	renderCardNavHeader,
+	renderCopiesInListsBox,
+	renderLegalFormatsBox,
+	renderPriceHistoryBox,
+	renderStorePricesBox,
+	type CopyTile,
+	type DetailBoxHost,
+	type LegalFormatsState,
+} from "./shared-detail-boxes";
 
 /* -------------------------------------------------------------------------- */
-/*  Read-only card preview (2026-09-23) — Home's Market Trends block makes    */
-/*  every mover row clickable (previously owned cards only, see              */
-/*  home-render.ts's own comment on that click handler), but most movers     */
-/*  across the whole market aren't in the user's collection, so there's no   */
-/*  real CollectionCard to open CardDetailModal with. That modal assumes real     */
-/*  ownership throughout (quantity/condition/language edits, "remove from    */
-/*  collection", grading) — forcing a synthetic entry through it to fake     */
-/*  ownership was considered and rejected: any interactive control inside    */
-/*  it would either silently no-op against a fake id or, worse, write a      */
-/*  stray entry into the real collection. This modal is a deliberately       */
-/*  narrower, read-only alternative instead: image, name, set/rarity, card   */
-/*  text, and the mover's own price move — no editable fields at all.        */
+/*  The window of a market mover that is not in the collection. It looks like  */
+/*  the card detail windows (same frame, same boxes), but there is no row of   */
+/*  the collection behind it: nothing about a copy is edited here, and a       */
+/*  CollectionCard is never faked to open the real window (its controls would  */
+/*  write a stray entry). The one action is "Add to wantlist".                 */
 /* -------------------------------------------------------------------------- */
+
+// The finish a mover's price is about.
+function moverFinish(mover: CardbaseMover): Finish {
+	return mover.finish === "foil" ? "foiled" : mover.finish === "etched" ? "etched" : "regular";
+}
+
+// What the price boxes read. Before Scryfall answers there is no price, only the finish.
+function pricedCardOf(card: ScryfallCard | null, finish: Finish): PricedCard {
+	return {
+		finish,
+		priceUsd: card?.prices?.usd ?? "",
+		priceUsdFoil: card?.prices?.usd_foil ?? "",
+		priceEur: card?.prices?.eur ?? "",
+		priceEurFoil: card?.prices?.eur_foil ?? "",
+		priceUsdEtched: card?.prices?.usd_etched ?? "",
+		priceEurEtched: card?.prices?.eur_etched ?? "",
+		count: 1,
+	};
+}
 
 export class CardPreviewModal extends Modal {
 	private plugin: MTGCollectionPlugin;
+	private view: MTGCollectionView;
 	private mover: CardbaseMover;
+	// What Home already holds of the card: enough to draw the window at once. No price and no artist.
 	private snapshot: ScryfallImmutableSnapshot | undefined;
+	// The whole card, asked from Scryfall when the window opens: its prices, its artist, and what a wantlist row is made of.
+	private card: ScryfallCard | null = null;
+	private cardRequest: Promise<ScryfallCard | null> | null = null;
+	private closed = false;
+	private bg = new BackgroundCrossfader();
+	private stopWatchingLayout: (() => void) | null = null;
+	private legalFormatsState: LegalFormatsState = { shownFor: null };
+	private flipped = false;
+	private splitRotated = false;
+	// The places of the last draw() that are filled later.
+	private artCredit: ArtCredit | null = null;
+	private storeWait: HTMLElement | null = null;
+	private copiesRow: HTMLElement | null = null;
+	private rowBeforeCopies: HTMLElement | null = null;
 
 	constructor(
 		app: App,
 		plugin: MTGCollectionPlugin,
+		view: MTGCollectionView,
 		mover: CardbaseMover,
 		snapshot: ScryfallImmutableSnapshot | undefined
 	) {
 		super(app);
 		this.plugin = plugin;
+		this.view = view;
 		this.mover = mover;
 		this.snapshot = snapshot;
 	}
 
-	// Entirely synchronous — unlike CardDetailModal's own "Card Text" box,
-	// no fetch/loading state of its own: the caller (buildMoverRow,
-	// home-render.ts) already has this exact snapshot in hand from the one
-	// batched getScryfallImmutableSnapshots call behind the block's own
-	// loading spinner, so there's nothing left to wait on here.
 	onOpen() {
+		this.modalEl.addClass("mtg-card-detail-modal-frame");
+		// The close button is the card windows' own, inside the content (see CardDetailModal).
+		this.modalEl.addClass("mtg-modal-hides-native-close");
 		applyModalOpenAnimation(this);
-		addModalCloseButton(this);
-		const { contentEl } = this;
-		contentEl.addClass("mtg-card-preview-modal");
+		this.stopWatchingLayout = watchCardWindowLayout(this.modalEl, () => {
+			this.bg.clear();
+			this.draw();
+		});
+		// Asked before the first drawing, which holds a place for the store prices only while the answer is on its way.
+		const loading = this.loadCard();
+		this.draw();
+		void loading.then(() => this.showLoadedCard());
+	}
 
-		const imageUrl = this.snapshot ? getImageUrl(this.snapshot) : "";
-		const imgWrap = contentEl.createDiv({ cls: "mtg-card-preview-image-wrap" });
-		if (imageUrl) {
-			imgWrap.createEl("img", { cls: "mtg-card-preview-image", attr: { src: imageUrl } });
-		} else {
-			imgWrap.createDiv({ cls: "mtg-card-preview-image mtg-no-image" });
-		}
+	close() {
+		closeModalAnimated(this, () => super.close());
+	}
 
-		contentEl.createEl("h2", { cls: "mtg-card-preview-name", text: this.mover.name });
+	onClose() {
+		this.closed = true;
+		this.stopWatchingLayout?.();
+		this.contentEl.empty();
+	}
 
-		if (this.snapshot) {
-			const setLine = contentEl.createDiv({ cls: "mtg-card-preview-set" });
-			setLine.createSpan({
-				text: `${this.snapshot.set_name} · ${this.snapshot.set.toUpperCase()} #${this.snapshot.collector_number}`,
+	// One request at a time, and asked again after a failure (the "Add to wantlist" button).
+	private loadCard(): Promise<ScryfallCard | null> {
+		if (this.card) return Promise.resolve(this.card);
+		const id = this.mover.scryfallId;
+		this.cardRequest ??= fetchScryfallCollection([id])
+			.then((cards) => cards.get(id) ?? null)
+			.catch(() => null)
+			.then((card) => {
+				this.card = card;
+				this.cardRequest = null;
+				return card;
 			});
-			const rarityEl = setLine.createSpan({ cls: "mtg-card-preview-rarity", text: this.snapshot.rarity });
-			rarityEl.style.color = RARITY_SOLID_COLORS[this.snapshot.rarity.toLowerCase()] ?? "#9a9a9a";
-		}
-
-		this.renderCardText(contentEl);
-		this.renderPriceBox(contentEl);
+		return this.cardRequest;
 	}
 
-	// Same shape as CardDetailModal.renderCardDescriptionBox (header row of
-	// type line + mana cost, then oracle text/stats, or one section per
-	// face for a multi-face card) minus its own async getCardTextInfo fetch
-	// — this.snapshot is already the full ScryfallImmutableSnapshot,
-	// buildCardTextInfo runs on it directly.
-	private renderCardText(container: HTMLElement) {
-		const box = container.createDiv({ cls: "mtg-card-preview-text-box" });
+	private showLoadedCard() {
+		if (this.closed) return;
+		const card = this.card;
+		if (!card) {
+			// Offline or refused: the window keeps what it has, without the store prices.
+			this.storeWait?.remove();
+			this.storeWait = null;
+			return;
+		}
+		// Without a snapshot the first drawing had nothing but the name.
 		if (!this.snapshot) {
-			box.createDiv({ cls: "mtg-status", text: "Card details unavailable." });
+			this.draw();
 			return;
 		}
-
-		const info = buildCardTextInfo(this.snapshot);
-		if (info.faces && info.faces.length > 1) {
-			renderCardDescriptionFaces(box, info.faces, (letter) => this.plugin.getManaSymbolSvg(letter));
-			return;
-		}
-
-		const header = box.createDiv({ cls: "mtg-card-description-header" });
-		if (this.snapshot.type_line) {
-			header.createDiv({ cls: "mtg-card-description-type", text: this.snapshot.type_line });
-		}
-		if (this.snapshot.mana_cost) {
-			const manaCostEl = header.createDiv({ cls: "mtg-card-description-mana-cost" });
-			renderManaCostIcons(manaCostEl, this.snapshot.mana_cost, (letter) => this.plugin.getManaSymbolSvg(letter));
-		}
-
-		const textEl = box.createDiv({ cls: "mtg-card-description-text" });
-		renderTextWithManaSymbols(textEl, info.oracleText || "No rules text.", (letter) =>
-			this.plugin.getManaSymbolSvg(letter)
-		);
-		if (info.loyalty !== undefined) {
-			box.createDiv({ cls: "mtg-card-description-stats", text: `Loyalty: ${info.loyalty}` });
-		} else if (info.power !== undefined || info.toughness !== undefined) {
-			box.createDiv({ cls: "mtg-card-description-stats", text: `${info.power ?? "?"}/${info.toughness ?? "?"}` });
-		}
+		this.artCredit?.setFrontArtist(card.artist);
+		const panel = this.storeWait?.parentElement;
+		if (!this.storeWait || !panel) return;
+		this.renderStorePrices(panel, card);
+		this.storeWait.replaceWith(panel.lastElementChild!);
+		this.storeWait = null;
 	}
 
-	// The mover's own price move — cardbase's own vendor-native currency
-	// (mover.currency, "USD" or "EUR"), not settings.priceCurrency: these
-	// are raw per-vendor prices, not a converted value like the rest of the
-	// plugin's own price displays. Same icon+badge markup/classes as this
-	// mover's row in the block itself (mtg-home-trends-row-change*,
-	// home-render.ts) rather than a 3rd near-identical copy of that markup.
-	private renderPriceBox(container: HTMLElement) {
-		const box = container.createDiv({ cls: "mtg-card-preview-price-box" });
-		box.createDiv({ cls: "mtg-card-detail-finish-label", text: "Market trends" });
+	private draw() {
+		const { contentEl, mover } = this;
+		const shown = this.card ?? this.snapshot;
+		applyCardWindowLayout(this.modalEl);
+		this.bg.clearSiblingsIn(contentEl);
+		contentEl.addClass("mtg-card-detail-modal");
+		contentEl.addClass("mtg-card-detail-modal-fixed-height");
+		contentEl.addClass("mtg-card-preview-modal");
+		const imageUrl = shown ? getImageUrl(shown) : "";
+		const artCropUrl = shown ? getArtCropUrl(shown) : "";
+		// Phone: full-screen window, artwork alone as a banner (see CardDetailModal).
+		const artMode = usesArtHeader({ imageUrl, artCropUrl });
+		contentEl.toggleClass("mtg-card-detail-art-mode", artMode);
 
-		const meta = box.createDiv({ cls: "mtg-card-preview-price-meta" });
-		meta.createSpan({
-			text: `${CARDBASE_VENDOR_LABELS[this.mover.vendor]} · ${
-				CARDBASE_FINISH_LABELS[this.mover.finish] ?? this.mover.finish
-			}`,
+		ensureCloseButton(contentEl, () => this.close());
+		if (artCropUrl) this.bg.update(contentEl, artworkUrl({ artCropUrl }));
+		else this.bg.clear();
+
+		// The name alone: the arrows stay hidden, there is nothing to walk through.
+		renderCardNavHeader(contentEl, {
+			cards: [mover],
+			currentIndex: -1,
+			name: mover.name,
+			isAnimating: () => false,
+			setAnimating: () => {},
+			goTo: () => {},
 		});
 
-		const currency = this.mover.currency.toLowerCase() === "eur" ? "eur" : "usd";
-		const row = box.createDiv({ cls: "mtg-card-preview-price-row" });
-		row.createSpan({
-			cls: "mtg-card-preview-price-amounts",
-			text: `${formatMoney(this.mover.priceFrom, currency)} → ${formatMoney(this.mover.priceTo, currency)}`,
-		});
-		const directionClass = this.mover.changePct >= 0 ? "is-up" : "is-down";
-		const changeEl = row.createDiv({ cls: `mtg-home-trends-row-change ${directionClass}` });
-		setIcon(
-			changeEl.createSpan({ cls: "mtg-home-trends-row-change-icon" }),
-			directionClass === "is-up" ? "arrow-up" : "arrow-down"
+		const layout = contentEl.createDiv({ cls: "mtg-card-detail-layout" });
+		const imageColumn = layout.createDiv({ cls: "mtg-card-detail-image-column" });
+		markCardWithTwoNames(imageColumn, mover.name);
+		if (imageUrl) this.drawCardImage(contentEl, imageColumn, imageUrl, artCropUrl, artMode, isAlphaSet(shown?.set ?? ""));
+
+		const panel = layout.createDiv({ cls: "mtg-card-detail-panel" });
+		if (artMode) moveNavHeaderBelowArt(contentEl, panel);
+		this.artCredit = artMode ? renderArtCredit(layout, this.card?.artist) : null;
+
+		const setRow = this.drawSetRow(panel, shown);
+		this.drawAddButton(panel);
+		this.rowBeforeCopies = this.drawPriceMove(panel);
+		const { scryfallId } = mover;
+		this.copiesRow = null;
+		this.drawCopies();
+		this.storeWait = null;
+		if (this.card) this.renderStorePrices(panel, this.card);
+		else if (this.cardRequest) this.storeWait = this.drawStoreWait(panel);
+		renderPriceHistoryBox(
+			this.detailHost(),
+			panel,
+			{ scryfallId, finish: moverFinish(mover), pricedCard: pricedCardOf(this.card, moverFinish(mover)) },
+			() => {}
 		);
-		const sign = this.mover.changePct > 0 ? "+" : "";
-		changeEl.createSpan({ text: `${sign}${groupThousands(this.mover.changePct.toFixed(1))}%` });
+		// Under the prices, unlike a card window: the 23 formats are tall, and the prices are why this window was opened.
+		renderLegalFormatsBox(this.detailHost(), panel, { scryfallId }, this.legalFormatsState);
+		renderCardDescriptionBox(this.detailHost(), panel, {
+			scryfallId,
+			typeLine: shown?.type_line ?? "",
+			manaCost: shown ? (cardManaCost(shown) ?? "") : "",
+		});
+		if (artMode) arrangePanelForArt(panel, setRow, [], null);
+		setupPanelScrollFade(panel);
+	}
+
+	private drawCardImage(
+		contentEl: HTMLElement,
+		imageColumn: HTMLElement,
+		imageUrl: string,
+		artCropUrl: string,
+		artMode: boolean,
+		isAlpha: boolean
+	) {
+		const { scryfallId } = this.mover;
+		const finish = moverFinish(this.mover);
+		// Above the picture, as in the card windows: the whole card, when the phone shows the artwork alone.
+		if (artMode) {
+			const imageIcons = imageColumn.createDiv({ cls: "mtg-card-detail-image-icons" });
+			addFullCardButton(
+				imageIcons,
+				contentEl,
+				() => resolveFullCardUrl((id) => this.plugin.getCardFaceImages(id), scryfallId, this.flipped, imageUrl),
+				{ alpha: isAlpha }
+			);
+		}
+		const viewport = imageColumn.createDiv({ cls: "mtg-card-detail-nav-viewport" });
+		const imageWrap = viewport.createDiv({
+			cls: isAlpha ? "mtg-card-detail-image-wrap mtg-card-detail-image-wrap-alpha" : "mtg-card-detail-image-wrap",
+		});
+		const tilt = imageWrap.createDiv({ cls: "mtg-card-detail-tilt" });
+		tilt.createEl("img", {
+			cls: "mtg-card-detail-image",
+			attr: { src: artMode ? artworkUrl({ artCropUrl }) : imageUrl },
+		});
+		if (finishHasFoilLook(finish)) {
+			const etched = finish === "etched";
+			tilt.createDiv({ cls: etched ? "mtg-foil-overlay-etched" : "mtg-foil-overlay mtg-foil-overlay-large" });
+			tilt.createDiv({ cls: etched ? "mtg-card-detail-holo-shine-etched" : "mtg-card-detail-holo-shine" });
+			tilt.createDiv({ cls: "mtg-card-detail-holo-sweep" });
+		}
+		setupCardTilt(imageWrap, tilt);
+
+		void this.plugin.getCardFaceImages(scryfallId).then((images) => {
+			// Art mode flips to the back face's artwork; no art for it = no button.
+			const backUrl = artMode ? images?.backArt : images?.back;
+			if (!images || !backUrl || !tilt.isConnected) return;
+			this.artCredit?.setBackArtist(images.backArtist);
+			this.artCredit?.showFace(this.flipped);
+			setupDoubleFacedFlip(imageColumn, tilt, backUrl, this.flipped, (flipped) => {
+				this.flipped = flipped;
+				this.artCredit?.showFace(flipped);
+			});
+		});
+		void this.plugin.getSplitCardInfo(scryfallId).then((info) => {
+			// No text to turn 90° to read on the artwork: no rotation button in art mode.
+			if (!info || artMode || !tilt.isConnected) return;
+			setupSplitCardRotation(imageColumn, tilt, this.splitRotated, (rotated) => {
+				this.splitRotated = rotated;
+			});
+		});
+	}
+
+	// Set, symbol and collector number. Nothing to choose here, unlike a row's "View all versions".
+	private drawSetRow(panel: HTMLElement, shown: ScryfallCard | ScryfallImmutableSnapshot | null | undefined): HTMLElement {
+		const row = panel.createDiv({ cls: "mtg-card-detail-header-row" });
+		const setBox = row.createDiv({ cls: "mtg-card-detail-box mtg-card-detail-set-box mtg-card-detail-set-box-one-line" });
+		const setBadge = setBox.createDiv({ cls: "mtg-card-detail-set-badge" });
+		if (!shown) return row;
+		const { set, rarity } = shown;
+		void this.plugin.getSetIconSvg(set).then((svg) => {
+			if (!svg) return;
+			setSvgMarkup(setBadge, svg);
+			const svgEl = setBadge.querySelector("svg");
+			if (svgEl) {
+				svgEl.setAttribute("width", "20");
+				svgEl.setAttribute("height", "20");
+			}
+			applySvgColor(setBadge, getRarityColor(rarity));
+		});
+		setBox.createDiv({ cls: "mtg-card-detail-set-box-name", text: shown.set_name });
+		setBox.createDiv({
+			cls: "mtg-card-detail-set-box-code",
+			text: `${set.toUpperCase()} #${shown.collector_number}`,
+		});
+		return row;
+	}
+
+	private drawAddButton(panel: HTMLElement) {
+		const actions = panel.createDiv({ cls: "mtg-card-detail-actions" });
+		const button = actions.createEl("button", { text: "Add to wantlist", cls: "mtg-search-add-btn" });
+		button.addEventListener("click", () => void this.addToWantlist(button));
+	}
+
+	private async addToWantlist(button: HTMLButtonElement) {
+		button.disabled = true;
+		const card = await this.loadCard();
+		button.disabled = false;
+		if (this.closed) return;
+		if (!card) {
+			new Notice("Couldn't reach Scryfall. Check your connection and try again.");
+			return;
+		}
+		const { settings } = this.plugin;
+		// The Inbox first, as everywhere a wantlist is chosen.
+		const summaries = groupByWantlist(settings.wantlists, settings.wantlist, settings.priceCurrency);
+		const isInbox = (id: string) => !!settings.wantlists.find((w) => w.id === id)?.isInbox;
+		summaries.sort((a, b) => Number(isInbox(b.id)) - Number(isInbox(a.id)));
+		new SelectListModal(this.app, this.plugin, summaries, card.name, "wantlist", (wantlistId) => {
+			const name = this.plugin.settings.wantlists.find((w) => w.id === wantlistId)?.name ?? "the wantlist";
+			this.plugin.addCardToWantlist(card, wantlistId, { finish: moverFinish(this.mover) });
+			new Notice(`Added "${card.name}" to ${name}.`);
+			this.view.render();
+			if (!this.closed) this.drawCopies();
+		}).open();
+	}
+
+	// The price move that brought the person here.
+	private drawPriceMove(panel: HTMLElement): HTMLElement {
+		const { mover } = this;
+		const row = panel.createDiv({ cls: "mtg-card-detail-box-row" });
+		const box = row.createDiv({ cls: "mtg-card-detail-box mtg-card-preview-price-box" });
+		box.createDiv({ cls: "mtg-card-detail-finish-label", text: "Market trends" });
+		// Title, then content, as in the boxes around it.
+		const body = box.createDiv();
+		body.createDiv({
+			cls: "mtg-card-preview-price-meta",
+			text: `${CARDBASE_VENDOR_LABELS[mover.vendor]} · ${CARDBASE_FINISH_LABELS[mover.finish] ?? mover.finish}`,
+		});
+
+		// In the market's own currency, as measured.
+		const currency = mover.currency.toLowerCase() === "eur" ? "eur" : "usd";
+		const priceRow = body.createDiv({ cls: "mtg-card-preview-price-row" });
+		priceRow.createSpan({
+			cls: "mtg-card-preview-price-amounts",
+			text: `${formatMoney(mover.priceFrom, currency)} → ${formatMoney(mover.priceTo, currency)}`,
+		});
+		const up = mover.changePct >= 0;
+		const change = priceRow.createDiv({ cls: `mtg-home-trends-row-change ${up ? "is-up" : "is-down"}` });
+		setIcon(change.createSpan({ cls: "mtg-home-trends-row-change-icon" }), up ? "arrow-up" : "arrow-down");
+		change.createSpan({ text: `${mover.changePct > 0 ? "+" : ""}${groupThousands(mover.changePct.toFixed(1))}%` });
+		return row;
+	}
+
+	// Stands where the store prices go until the card's own price is known.
+	private drawStoreWait(panel: HTMLElement): HTMLElement {
+		const row = panel.createDiv({ cls: "mtg-card-detail-box-row" });
+		const box = row.createDiv({ cls: "mtg-card-detail-box mtg-store-prices-box mtg-card-preview-store-wait" });
+		box.createDiv({ cls: "mtg-card-detail-finish-label", text: "Store prices" });
+		renderLoadingDots(box.createDiv({ cls: "mtg-card-preview-store-wait-body" }));
+		return row;
+	}
+
+	private renderStorePrices(panel: HTMLElement, card: ScryfallCard) {
+		const finish = moverFinish(this.mover);
+		renderStorePricesBox(this.detailHost(), panel, {
+			scryfallId: this.mover.scryfallId,
+			name: card.name,
+			finish,
+			pricedCard: pricedCardOf(card, finish),
+			setCode: card.set,
+			collectorNumber: card.collector_number,
+		});
+	}
+
+	// Where the same card (by name) already is, in the three sections. No box when it is nowhere.
+	private drawCopies() {
+		const panel = this.rowBeforeCopies?.parentElement;
+		if (!panel || !this.rowBeforeCopies) return;
+		this.copiesRow?.remove();
+		this.copiesRow = null;
+		const tiles = this.copyTiles();
+		if (tiles.length === 0) return;
+		renderCopiesInListsBox(panel, null, tiles, () => {});
+		this.copiesRow = panel.lastElementChild as HTMLElement;
+		this.rowBeforeCopies.after(this.copiesRow);
+	}
+
+	private copyTiles(): CopyTile[] {
+		const { settings } = this.plugin;
+		const { name } = this.mover;
+		const open = (show: () => void) => () => {
+			this.close();
+			show();
+		};
+		const tiles: CopyTile[] = [];
+		settings.collection
+			.filter((c) => c.name === name)
+			.forEach((c) => {
+				tiles.push({
+					kind: "collection",
+					sourceName: settings.lists.find((l) => l.id === c.listId)?.name ?? "",
+					imageUrl: c.imageUrl,
+					finish: c.finish,
+					count: c.count,
+					priceText: formatCardPrice(c, settings.priceCurrency),
+					onClick: open(() => this.view.openCollectionCardDetailById(c.id)),
+				});
+			});
+		settings.decks.forEach((deck) => {
+			deck.cards
+				.filter((c) => c.name === name)
+				.forEach((c) => {
+					tiles.push({
+						kind: "deck",
+						sourceName: deck.name,
+						imageUrl: c.imageUrl,
+						finish: getDeckCardFinish(c),
+						count: c.count,
+						priceText: formatCardPrice(toDeckPricedCard(c), settings.priceCurrency),
+						wanted: !isDeckCardOwned(c),
+						onClick: open(() => this.view.openDeckCardDetailById(deck.id, c.scryfallId)),
+					});
+				});
+		});
+		settings.wantlist
+			.filter((c) => c.name === name)
+			.forEach((c) => {
+				tiles.push({
+					kind: "wantlist",
+					sourceName: settings.wantlists.find((w) => w.id === c.listId)?.name ?? "",
+					imageUrl: c.imageUrl,
+					finish: c.finish,
+					count: c.count,
+					priceText: formatCardPrice(c, settings.priceCurrency),
+					onClick: open(() => this.view.openWantlistCardDetailById(c.id)),
+				});
+			});
+		return tiles;
+	}
+
+	private detailHost(): DetailBoxHost {
+		return { plugin: this.plugin, currentScryfallId: () => this.mover.scryfallId };
 	}
 }

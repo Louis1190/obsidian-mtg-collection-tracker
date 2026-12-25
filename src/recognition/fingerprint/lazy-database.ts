@@ -7,7 +7,8 @@
 // SHA-256 is the index's; a download that fails or does not fit answers null and is not tried again for a while; nothing here ever throws, and a base that is not there simply means the caller
 // reads the title instead.
 
-import { DbBuilder, indexMoved, parseIndex, parseMovedAddress, shardSize, type FingerprintDb, type FingerprintIndex } from "./database";
+import { NAMES_FILE, NAMES_NOTE } from "../../core/card-names-files";
+import { DbBuilder, indexMoved, parseIndex, parseMovedAddress, parseNamesInfo, shardSize, type FingerprintDb, type FingerprintIndex, type NamesInfo } from "./database";
 
 export interface BaseFiles {
 	read(name: string): Promise<Uint8Array | null>;
@@ -38,6 +39,8 @@ export interface BaseDeps {
 
 export const FILE_PREFIX = "fp-";
 export const LOCAL_INDEX = `${FILE_PREFIX}index.json`;
+/** The most the list may unpack to (the one built into the plugin takes 1.3 MB). */
+export const MAX_NAMES_BYTES = 6 << 20;
 /** After a failed load nothing is tried again for this long. */
 export const FAIL_PAUSE_MS = 30_000;
 export const IDLE_MS = 60_000;
@@ -66,6 +69,7 @@ export class FingerprintBase {
 	private failedUntil = 0;
 	private idleTimer: number | null = null;
 	private pinned = false;
+	private namesUpdate: Promise<void> = Promise.resolve();
 
 	constructor(private readonly deps: BaseDeps) {}
 
@@ -197,6 +201,44 @@ export class FingerprintBase {
 		}
 	}
 
+	private async readNamesNote(): Promise<NamesInfo | null> {
+		try {
+			const bytes = await this.deps.files.read(NAMES_NOTE);
+			return bytes ? parseNamesInfo(JSON.parse(new TextDecoder().decode(bytes))) : null;
+		} catch {
+			return null;
+		}
+	}
+
+	/** The list of names on disk, unpacked, with its day; null when there is none of a later day than `after`, or the file is not the one its note describes. Asks nobody. */
+	async names(after = ""): Promise<{ date: string; text: string } | null> {
+		try {
+			const note = await this.readNamesNote();
+			if (!note || note.date <= after) return null;
+			const bytes = await this.deps.files.read(NAMES_FILE);
+			if (!bytes || (await this.deps.sha256(bytes)) !== note.sha256) return null;
+			return { date: note.date, text: new TextDecoder().decode(await this.deps.gunzip(bytes, MAX_NAMES_BYTES)) };
+		} catch {
+			return null;
+		}
+	}
+
+	/** Resolves when the download of a newer list, started by the last load, is over (nothing waits for it but the tests). */
+	namesSettled(): Promise<void> {
+		return this.namesUpdate;
+	}
+
+	/** Downloads the list the site describes unless it is the one already here. A failure keeps what is here: it is asked again at the next load. */
+	private async updateNames(base: string, info: NamesInfo): Promise<void> {
+		// the note says which list is here; the file is only hashed, not unpacked: this runs at every load of the base
+		const here = (await this.readNamesNote())?.sha256 === info.sha256 ? await this.deps.files.read(NAMES_FILE) : null;
+		if (here && (await this.deps.sha256(here)) === info.sha256) return;
+		const bytes = await this.deps.get(`${base}/${info.file}`);
+		if (!bytes || (await this.deps.sha256(bytes)) !== info.sha256) return;
+		await this.deps.files.write(NAMES_FILE, bytes);
+		await this.deps.files.write(NAMES_NOTE, new TextEncoder().encode(JSON.stringify(info)));
+	}
+
 	private async load(onProgress?: (done: number, total: number) => void): Promise<FingerprintDb | null> {
 		const configured = this.deps.baseUrl().trim().replace(/\/+$/, "");
 		// no address: only the files in the plugin's folder (the person's own sync carries them there)
@@ -205,6 +247,8 @@ export class FingerprintBase {
 		const remote = located?.remote ?? null;
 		const index = remote ?? (await this.readLocalIndex());
 		if (!index) return null;
+		// beside the base, which does not wait for it: only the title reader, the way back from a picture that was not found, reads it
+		if (remote?.names) this.namesUpdate = this.updateNames(base, remote.names).catch(() => {});
 		const total = index.shards.length;
 		let done = 0;
 		onProgress?.(0, total);

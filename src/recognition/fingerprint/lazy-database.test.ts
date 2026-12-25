@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { idOf } from "./database";
 import { FAIL_PAUSE_MS, FILE_PREFIX, FingerprintBase, IDLE_MS, LOCAL_INDEX, type BaseDeps } from "./lazy-database";
@@ -548,5 +548,99 @@ describe("FingerprintBase and a `moved` pointer in the index", { timeout: 60_000
 		delete w.deps.moved;
 		expect((await new FingerprintBase(w.deps).database())?.n).toBe(150);
 		expect(w.state.gets.filter((g) => g.includes("bin.gz")).every((g) => g.startsWith(`${NEW}/`))).toBe(true);
+	});
+});
+
+describe("FingerprintBase and the list of card names beside the base", { timeout: 60_000 }, () => {
+	const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+	const encode = (text: string) => new TextEncoder().encode(text);
+
+	/** The test site with a list of names, as the data job publishes it. */
+	function named(text: string, date: string, over: Record<string, unknown> = {}): TestFiles {
+		const gz = new Uint8Array(gzipSync(text));
+		const index = { ...files.index, names: { file: "names.tsv.gz", date, rows: text.split("\n").filter(Boolean).length, sha256: sha(gz), ...over } };
+		const site = new Map(files.site);
+		site.set("index.json", encode(JSON.stringify(index)));
+		site.set("names.tsv.gz", gz);
+		return { index: index as TestFiles["index"], site };
+	}
+	async function load(w: ReturnType<typeof world>): Promise<FingerprintBase> {
+		const base = w.base();
+		expect((await base.database())?.n).toBe(150);
+		await base.namesSettled();
+		return base;
+	}
+	const asked = (w: ReturnType<typeof world>) => w.state.gets.filter((u) => u.endsWith("names.tsv.gz")).length;
+
+	it("downloads it with the base, keeps it beside (not under the base's prefix) and reads it back, only when it is later than what the caller has", async () => {
+		const w = world(named("Alpha\tAlfa\nBeta\n", "2027-02-08"));
+		const base = await load(w);
+		expect([...w.state.disk.keys()].filter((n) => !n.startsWith(FILE_PREFIX)).sort()).toEqual(["card-names.json", "card-names.tsv.gz"]);
+		expect(await base.names()).toEqual({ date: "2027-02-08", text: "Alpha\tAlfa\nBeta\n" });
+		expect(await base.names("2027-02-07")).not.toBeNull();
+		expect(await base.names("2027-02-08")).toBeNull();
+		expect(await base.names("2027-03-01")).toBeNull();
+	});
+
+	it("does not download it again while it is the same, and does when it changes", async () => {
+		const w = world(named("Alpha\n", "2027-02-08"));
+		await load(w);
+		await load(w);
+		expect(asked(w)).toBe(1);
+		w.state.site = named("Alpha\nGamma\n", "2027-02-15").site;
+		const base = await load(w);
+		expect(asked(w)).toBe(2);
+		expect((await base.names())?.text).toBe("Alpha\nGamma\n");
+	});
+
+	it("downloads it again when the file on disk is not the one its note describes", async () => {
+		const w = world(named("Alpha\n", "2027-02-08"));
+		await load(w);
+		w.state.disk.set("card-names.tsv.gz", new Uint8Array([1, 2, 3]));
+		expect(await w.base().names()).toBeNull();
+		const base = await load(w);
+		expect(asked(w)).toBe(2);
+		expect((await base.names())?.date).toBe("2027-02-08");
+	});
+
+	it("keeps the list it has when the new one cannot be had or is not the one announced", async () => {
+		const w = world(named("Alpha\n", "2027-02-08"));
+		await load(w);
+		const next = named("Alpha\nGamma\n", "2027-02-15");
+		next.site.delete("names.tsv.gz");
+		w.state.site = next.site;
+		expect((await (await load(w)).names())?.date).toBe("2027-02-08");
+		next.site.set("names.tsv.gz", new Uint8Array(gzipSync("Forged\n")));
+		expect((await (await load(w)).names())?.text).toBe("Alpha\n");
+	});
+
+	it("a list that fails never costs the base", async () => {
+		const bad = named("Alpha\n", "2027-02-08");
+		bad.site.delete("names.tsv.gz");
+		const base = await load(world(bad));
+		expect(await base.names()).toBeNull();
+	});
+
+	it.each([
+		["a path that climbs", { file: "../data.json" }],
+		["an address", { file: "https://elsewhere.example/x" }],
+		["no date", { date: "soon" }],
+		["a hash that is not one", { sha256: "abc" }],
+		["no rows", { rows: 0 }],
+	])("ignores a description with %s: the base loads, nothing more is asked", async (_label, over) => {
+		const w = world(named("Alpha\n", "2027-02-08", over));
+		const base = await load(w);
+		expect(w.state.gets.filter((u) => !u.endsWith("index.json") && !/s\d+\.bin\.gz$/.test(u))).toEqual([]);
+		expect(await base.names()).toBeNull();
+	});
+
+	it("with no address (Data Saver) asks nothing, and still reads a list already there", async () => {
+		const w = world(named("Alpha\n", "2027-02-08"));
+		await load(w);
+		w.state.baseUrl = "";
+		w.state.gets = [];
+		const base = await load(w);
+		expect(w.state.gets).toEqual([]);
+		expect((await base.names())?.text).toBe("Alpha\n");
 	});
 });

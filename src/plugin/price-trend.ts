@@ -325,15 +325,18 @@ function trendFrom(summary: PriceSummary, cards: readonly PriceTrendCard[], curr
 	return computePriceTrend(cards, currency, (request) => summary.pairOf(request.scryfallId, request.finish));
 }
 
-/** The trend, when it can be said at once (null: there is none to show for now). undefined = it has to be loaded first. */
-export function peekPriceTrend(this: MTGCollectionPlugin, cards: readonly PriceTrendCard[], currency: PriceCurrency): PriceTrend | null | undefined {
+/**
+ * The summary of this currency, when it can be given at once (null: there is none to use for now). undefined = it has to be loaded first.
+ * Everything that shows a figure of the summary (the trend of a list, Home's "Your movers") goes through this and loadPriceSummary.
+ */
+export function peekPriceSummary(this: MTGCollectionPlugin, currency: PriceCurrency): PriceSummary | null | undefined {
 	if (!this.ownPriceHistoryEnabled()) return null;
 	const state = this.priceTrendState;
 	const summary = state.summaries.get(currency);
 	if (usable(this, summary)) {
 		// What is held is shown at once; a newer day, if one is due, is for the next time the screen is drawn.
 		void checkIfDue(this, currency);
-		return trendFrom(summary, cards, currency);
+		return summary;
 	}
 	if (deviceRecord(this).off) {
 		void checkIfDue(this, currency);
@@ -344,13 +347,25 @@ export function peekPriceTrend(this: MTGCollectionPlugin, cards: readonly PriceT
 	return undefined;
 }
 
-/** Reads, and downloads if needed, then gives the trend. null = nothing to show. Never rejects. */
-export async function loadPriceTrend(this: MTGCollectionPlugin, cards: readonly PriceTrendCard[], currency: PriceCurrency): Promise<PriceTrend | null> {
+/** Reads, and downloads if needed, then gives the summary. null = none to use. Never rejects. */
+export async function loadPriceSummary(this: MTGCollectionPlugin, currency: PriceCurrency): Promise<PriceSummary | null> {
 	if (!this.ownPriceHistoryEnabled()) return null;
 	const state = this.priceTrendState;
 	await readOnce(this, currency);
 	if (usable(this, state.summaries.get(currency))) void checkIfDue(this, currency);
 	else await checkIfDue(this, currency);
 	const summary = state.summaries.get(currency);
-	return usable(this, summary) ? trendFrom(summary, cards, currency) : null;
+	return usable(this, summary) ? summary : null;
+}
+
+/** The trend, when it can be said at once (null: there is none to show for now). undefined = it has to be loaded first. */
+export function peekPriceTrend(this: MTGCollectionPlugin, cards: readonly PriceTrendCard[], currency: PriceCurrency): PriceTrend | null | undefined {
+	const summary = peekPriceSummary.call(this, currency);
+	return summary ? trendFrom(summary, cards, currency) : summary;
+}
+
+/** Reads, and downloads if needed, then gives the trend. null = nothing to show. Never rejects. */
+export async function loadPriceTrend(this: MTGCollectionPlugin, cards: readonly PriceTrendCard[], currency: PriceCurrency): Promise<PriceTrend | null> {
+	const summary = await loadPriceSummary.call(this, currency);
+	return summary ? trendFrom(summary, cards, currency) : null;
 }

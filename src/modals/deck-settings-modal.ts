@@ -24,6 +24,7 @@ import {
 	renderSaveRow,
 } from "./entity-settings-controls";
 import { formatCount } from "../core/number-format";
+import { bracketOptionText, readDeclaredBracket } from "../core/bracket";
 
 /* -------------------------------------------------------------------------- */
 /*  Deck actions modal ("...")                                                */
@@ -38,6 +39,11 @@ export class DeckSettingsModal extends Modal {
 	private pickingMergeTarget = false;
 	private pickingCoverImage = false;
 	private pickingIcon = false;
+	// What has been typed or chosen in the three fields and not saved yet: a redraw (the cover or icon screens, a removed icon, a
+	// cancelled confirmation) must not bring the saved values back. The format and the bracket are the select's own value ("" = none).
+	private typedName: string | null = null;
+	private typedFormat: string | null = null;
+	private typedBracket: string | null = null;
 	// State of the icon picker (current choice, tab, deduplicated sets), see IconPickerState.
 	private iconPicker = newIconPickerState();
 
@@ -188,7 +194,8 @@ export class DeckSettingsModal extends Modal {
 
 		contentEl.createEl("h2", { text: "Deck settings" });
 
-		const nameInput = renderNameField(contentEl, "Deck name", deck.name);
+		const nameInput = renderNameField(contentEl, "Deck name", this.typedName ?? deck.name);
+		nameInput.addEventListener("input", () => (this.typedName = nameInput.value));
 
 		// Format — same LEGALITY_SEARCH_FORMATS list as NewDeckModal (see its own comment), editable afterwards rather
 		// than frozen at creation. "None" at the top = no format chosen (Deck.format becomes undefined again via
@@ -198,7 +205,28 @@ export class DeckSettingsModal extends Modal {
 		const formatSelect = formatField.createEl("select");
 		formatSelect.createEl("option", { text: "None", value: "" });
 		LEGALITY_SEARCH_FORMATS.forEach((f) => formatSelect.createEl("option", { text: f.label, value: f.key }));
-		formatSelect.value = deck.format ?? "";
+		formatSelect.value = this.typedFormat ?? deck.format ?? "";
+		formatSelect.addEventListener("change", () => (this.typedFormat = formatSelect.value));
+
+		// Bracket — Commander only, like the bracket itself (it follows the format chosen above, before it is saved). "Automatic"
+		// shows the lowest one the cards allow; a number is the owner's word, shown as it is (core/bracket.ts). Hidden, not
+		// emptied, for another format: the choice is still saved with the deck.
+		const bracketField = contentEl.createDiv({ cls: "mtg-search-field" });
+		bracketField.createEl("label", { text: "Bracket" });
+		const bracketSelect = bracketField.createEl("select");
+		bracketSelect.createEl("option", { text: "Automatic", value: "" });
+		for (const n of [1, 2, 3, 4, 5] as const) {
+			bracketSelect.createEl("option", { text: bracketOptionText(n), value: String(n) });
+		}
+		bracketSelect.value = this.typedBracket ?? String(readDeclaredBracket(deck.declaredBracket) ?? "");
+		bracketSelect.addEventListener("change", () => (this.typedBracket = bracketSelect.value));
+		bracketField.createDiv({
+			cls: "mtg-bracket-note",
+			text: "Automatic shows the lowest bracket your cards allow. Choose one to show your own.",
+		});
+		const showBracketField = () => bracketField.toggleClass("mtg-hidden", formatSelect.value !== "commander");
+		showBracketField();
+		formatSelect.addEventListener("change", showBracketField);
 
 		renderDisplaySettings(contentEl, {
 			noun: "deck",
@@ -277,11 +305,12 @@ export class DeckSettingsModal extends Modal {
 			importTxt: () => this.view.triggerImportTxtIntoDeck(deck.id),
 		});
 
-		// Saves the name (if non-empty) AND the format together, then closes.
+		// Saves the name (if non-empty), the format and the bracket together, then closes.
 		renderSaveRow(contentEl, () => {
 			const newName = nameInput.value.trim();
 			if (newName) this.plugin.renameDeck(deck.id, newName);
 			this.plugin.setDeckFormat(deck.id, formatSelect.value || undefined);
+			this.plugin.setDeckDeclaredBracket(deck.id, bracketSelect.value ? Number(bracketSelect.value) : undefined);
 			new Notice("Deck settings saved.");
 			this.close();
 		});

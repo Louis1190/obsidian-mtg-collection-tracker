@@ -1,5 +1,6 @@
 import { App, Modal } from "obsidian";
 import type { Deck } from "../core/data-model";
+import type MTGCollectionPlugin from "../plugin";
 import {
 	cardsInDeckStatsScope,
 	computeColorBreakdown,
@@ -8,6 +9,8 @@ import {
 	computeTypeBreakdown,
 	ownedPercent,
 } from "../core/deck-stats";
+import { readDeclaredBracket } from "../core/bracket";
+import { renderBracketSection } from "../ui/bracket-box";
 import { renderColorPieChart, renderManaCurveChart, renderTypeBarChart } from "../ui/deck-stats-fx";
 import { applyModalOpenAnimation, closeModalAnimated, addModalCloseButton } from "../ui/modal-animation";
 
@@ -22,14 +25,17 @@ import { applyModalOpenAnimation, closeModalAnimated, addModalCloseButton } from
 /* display them changed. No state that changes after opening (unlike the */
 /* "Market Trends" block of the Home dashboard, which has period/vendor tabs */
 /* — home-render.ts): everything is built only once in onOpen(), no separate */
-/* draw() to call again. */
+/* draw() to call again. Only the bracket of a Commander deck fills in later, */
+/* when its sources have answered (ui/bracket-box.ts). */
 /* -------------------------------------------------------------------------- */
 
 export class DeckStatsModal extends Modal {
+	private plugin: MTGCollectionPlugin;
 	private deck: Deck;
 
-	constructor(app: App, deck: Deck) {
+	constructor(app: App, plugin: MTGCollectionPlugin, deck: Deck) {
 		super(app);
+		this.plugin = plugin;
 		this.deck = deck;
 	}
 
@@ -54,6 +60,14 @@ export class DeckStatsModal extends Modal {
 		}
 
 		const container = this.contentEl.createDiv({ cls: "mtg-deck-stats" });
+		// Brackets are defined for Commander only, not for its cousins (Duel, Pauper Commander, PreDH).
+		if (this.deck.format === "commander") {
+			renderBracketSection(
+				container.createDiv({ cls: "mtg-deck-stats-section" }),
+				() => this.plugin.getBracketReport(this.deck.cards),
+				readDeclaredBracket(this.deck.declaredBracket)
+			);
+		}
 		renderManaCurveChart(container.createDiv({ cls: "mtg-deck-stats-section" }), computeManaCurve(scoped));
 		renderColorPieChart(container.createDiv({ cls: "mtg-deck-stats-section" }), computeColorBreakdown(scoped));
 		renderTypeBarChart(container.createDiv({ cls: "mtg-deck-stats-section" }), computeTypeBreakdown(scoped));

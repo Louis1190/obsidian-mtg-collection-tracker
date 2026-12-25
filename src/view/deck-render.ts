@@ -8,6 +8,7 @@ import {
 	languagePickerOptions,
 	CONDITIONS,
 	getCondition,
+	formatDateAddedValue,
 } from "../core/card-model";
 import { addCoverCopyrightIfShown, addCoverCredit, COVER_ART_CLASS } from "../ui/cover-credit";
 import { openPickerMenu } from "../ui/picker-menu";
@@ -18,7 +19,6 @@ import {
 	phoneAwareViewMode,
 	TABLE_COLUMNS_DECK,
 	DECK_GRID_SORT_OPTIONS,
-	GROUP_LABEL_HEX,
 	CardGroup,
 	RENDER_BATCH_SIZE,
 	sliceGroupsForRender,
@@ -57,14 +57,27 @@ import {
 	Deck,
 } from "../core/data-model";
 import { DECK_FUNCTION_CATEGORIES } from "../core/deck-function";
+import { fileSlug } from "../core/file-slug";
+import { declaredBadge, floorBadge, readDeclaredBracket, type BracketFloor } from "../core/bracket";
 import { formatCountTitle } from "../core/count-title";
 import { ZipEntry } from "../core/zip";
 import {
 	renderLoadingDots,
 	renderManaCostIcons,
-	setupPanelScrollFade,
 } from "../ui/card-detail-fx";
-import { renderBackButton, renderCardsCountTitle, renderDetailStats, renderPriceTrend, renderTokensCountTitle } from "./shared-render-helpers";
+import { renderCardsCountTitle, renderDetailStats, renderPriceTrend, renderTokensCountTitle } from "./shared-render-helpers";
+import {
+	createDetailScrollArea,
+	DetailSettings,
+	pruneRowCache,
+	renderDetailBanner,
+	renderDetailTitle,
+	renderDetailToolbar,
+	renderGroupHeader,
+	renderGroupRows,
+	renderSelectModeButton,
+	renderToolButton,
+} from "./detail-view";
 import { createBulkActionsBar, replaceInBulkBar } from "./bulk-actions-bar";
 import { DeckSettingsModal } from "../modals/deck-settings-modal";
 import { DeckCardDetailModal } from "../modals/deck-card-detail-modal";
@@ -74,6 +87,7 @@ import { ChangePrintingModal } from "../modals/change-printing-modal";
 import { importCsvFile, importDecklistFile } from "./file-import";
 import { CopyCardModal } from "../modals/copy-card-modal";
 import type { MTGCollectionView } from "../view";
+import type MTGCollectionPlugin from "../plugin";
 import { setSvgMarkup } from "../ui/svg-markup";
 import { formatCount } from "../core/number-format";
 
@@ -563,7 +577,7 @@ export function decksToTxtLines(this: MTGCollectionView, decks: Deck[]): string 
 
 export function buildDeckCsvString(this: MTGCollectionView, entries: { card: DeckCard; deckName: string }[]): string {
 	const header =
-		"Name,Set,SetCode,CollectorNumber,Rarity,Count,Finish,Language,Condition,PriceUsd,Deck,GradingCompany,GradingGrade,GradingLabel,CustomPrice,Board,Function,Owned,ScryfallId\n";
+		"Name,Set,SetCode,CollectorNumber,Rarity,Count,Finish,Language,Condition,PriceUsd,Deck,GradingCompany,GradingGrade,GradingLabel,CustomPrice,Board,Function,Owned,ScryfallId,DateAdded\n";
 	const rows = entries
 		.map(({ card: c, deckName }) =>
 			[
@@ -586,6 +600,7 @@ export function buildDeckCsvString(this: MTGCollectionView, entries: { card: Dec
 				toCsvField(c.deckFunctionOverride),
 				isDeckCardOwned(c) ? "yes" : "no",
 				toCsvField(c.scryfallId),
+				toCsvField(formatDateAddedValue(c.dateAdded)),
 			].join(",")
 		)
 		.join("\n");
@@ -607,7 +622,7 @@ export function downloadDeckCsv(this: MTGCollectionView, entries: { card: DeckCa
 export function exportDeckCsv(this: MTGCollectionView, deckId: string) {
 	const deck = this.plugin.settings.decks.find((d) => d.id === deckId);
 	if (!deck) return;
-	const filename = `mtg-deck-${deck.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`;
+	const filename = `mtg-deck-${fileSlug(deck.name, "deck")}.csv`;
 	this.downloadDeckCsv(
 		deck.cards.map((card) => ({ card, deckName: deck.name })),
 		filename
@@ -626,7 +641,7 @@ export function deckTxtLines(this: MTGCollectionView, deckId: string): string {
 
 export function exportDeckTxt(this: MTGCollectionView, deckId: string) {
 	const deck = this.plugin.settings.decks.find((d) => d.id === deckId);
-	const filename = `mtg-deck-${(deck?.name ?? "deck").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.txt`;
+	const filename = `mtg-deck-${fileSlug(deck?.name ?? "", "deck")}.txt`;
 	this.downloadTextFile(this.deckTxtLines(deckId), filename);
 }
 
@@ -841,35 +856,32 @@ export function renderDeckGrid(this: MTGCollectionView) {
 			textParent = iconRow.createDiv({ cls: "mtg-set-tile-pinned-text" });
 		}
 
-		const totalQty = deck.cards.reduce((s, c) => s + c.count, 0);
 		textParent.createDiv({ cls: "mtg-set-tile-name", text: deck.name });
-		// Format at the head of the stats line, when chosen (see Deck.format and
-		// NewDeckModal/DeckSettingsModal) — same LEGALITY_SEARCH_FORMATS list as
-		// everywhere else in the plugin to resolve the label.
-		const formatLabel = deck.format
-			? LEGALITY_SEARCH_FORMATS.find((f) => f.key === deck.format)?.label
-			: undefined;
-		textParent.createDiv({
-			cls: "mtg-set-tile-meta",
-			text: `${formatLabel ? formatLabel + " · " : ""}${formatCount(deck.cards.length)} unique · ${formatCount(totalQty)} cards`,
-		});
+		writeDeckLine(textParent.createDiv({ cls: "mtg-set-tile-meta" }), deck);
 		// Color pips of the deck (union of the colors of its cards, see
 		// deckColorIdentity) — same official Scryfall symbols as everywhere else
 		// in the plugin (getManaSymbolSvg), modeled on the pips Moxfield displays
 		// on its own deck thumbnails.
+		// Beside them, the bracket of a Commander deck: on the line above it would push a narrow tile's name up.
 		const deckColors = deckColorIdentity(deck.cards);
-		if (deckColors.length > 0) {
-			const colorsEl = textParent.createDiv({ cls: "mtg-deck-tile-colors" });
-			deckColors.forEach((letter) => {
-				const iconEl = colorsEl.createSpan({ cls: "mtg-deck-tile-colors-icon" });
-				void this.plugin.getManaSymbolSvg(letter).then((svg) => {
-					if (!svg) return;
-					setSvgMarkup(iconEl, svg);
-					const svgEl = iconEl.querySelector("svg");
-					svgEl?.setAttribute("width", "14");
-					svgEl?.setAttribute("height", "14");
+		if (deckColors.length > 0 || deck.format === "commander") {
+			const marks = textParent.createDiv({ cls: "mtg-deck-tile-marks" });
+			if (deckColors.length > 0) {
+				const colorsEl = marks.createDiv({ cls: "mtg-deck-tile-colors" });
+				deckColors.forEach((letter) => {
+					const iconEl = colorsEl.createSpan({ cls: "mtg-deck-tile-colors-icon" });
+					void this.plugin.getManaSymbolSvg(letter).then((svg) => {
+						if (!svg) return;
+						setSvgMarkup(iconEl, svg);
+						const svgEl = iconEl.querySelector("svg");
+						svgEl?.setAttribute("width", "14");
+						svgEl?.setAttribute("height", "14");
+					});
 				});
-			});
+			}
+			if (deck.format === "commander") {
+				renderDeckBracket(this.plugin, marks.createDiv({ cls: "mtg-deck-bracket mtg-deck-tile-bracket" }), deck, "");
+			}
 		}
 
 		// The deck's value and how it moved, in the same place as a list tile's (every board, like the header).
@@ -974,7 +986,7 @@ export function renderDeckGalleryBulkActionsBar(this: MTGCollectionView, contain
 					render: (el) => el.createSpan({ text: "One file per deck (.zip)" }),
 					onSelect: () => {
 						const entries: ZipEntry[] = selectedDecks().map((d) => ({
-							name: `${d.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`,
+							name: `${fileSlug(d.name, "deck")}.csv`,
 							content: this.buildDeckCsvString(d.cards.map((c) => ({ card: c, deckName: d.name }))),
 						}));
 						this.downloadZip(entries, "mtg-decks-selection.zip");
@@ -1015,7 +1027,7 @@ export function renderDeckGalleryBulkActionsBar(this: MTGCollectionView, contain
 					render: (el) => el.createSpan({ text: "One file per deck (.zip)" }),
 					onSelect: () => {
 						const entries: ZipEntry[] = selectedDecks().map((d) => ({
-							name: `${d.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.txt`,
+							name: `${fileSlug(d.name, "deck")}.txt`,
 							content: this.decksToTxtLines([d]),
 						}));
 						this.downloadZip(entries, "mtg-decks-selection.zip");
@@ -1084,21 +1096,20 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 	this.bodyEl.addClass("mtg-collection-body-detail");
 	const stickyHeader = this.bodyEl.createDiv({ cls: "mtg-detail-sticky-header" });
 
-	// See renderListDetail for the full reasoning — the back button
-	// and the title row now share a single container
-	// (.mtg-detail-header-banner). resolveDeckCover, already used by
-	// renderDeckGrid for this deck's tile, reused here to get the same image.
-	const headerBanner = stickyHeader.createDiv({ cls: "mtg-detail-header-banner" });
-	const coverImage = resolveDeckCover(deck.cards, deck.coverCardId).image;
-	if (coverImage) {
-		const bannerBg = headerBanner.createDiv({ cls: "mtg-detail-banner-bg" });
-		bannerBg.style.backgroundImage = `url("${coverImage}")`;
-		headerBanner.createDiv({ cls: "mtg-detail-banner-scrim" });
-		// The title and its stats sit on the dark scrim: `.mtg-scheme-light` has to know there is one (styles.css, `.has-cover`).
-		headerBanner.addClass("has-cover");
-	}
+	// The settings window opens from the title and from the "..." button.
+	const settings: DetailSettings = {
+		label: "Deck settings",
+		open: () => new DeckSettingsModal(this.app, this.plugin, this, deck.id).open(),
+	};
+	renderDeckHeader.call(this, stickyHeader, deck, settings);
+	const tools = renderDeckTools.call(this, stickyHeader, deck, settings);
+	renderDeckCards.call(this, stickyHeader, deck, tools);
+}
 
-	renderBackButton(headerBanner, "Back to decks", () => {
+function renderDeckHeader(this: MTGCollectionView, stickyHeader: HTMLElement, deck: Deck, settings: DetailSettings) {
+	// The same picture as the deck's tile (renderDeckGrid).
+	const cover = resolveDeckCover(deck.cards, deck.coverCardId).image;
+	const titleInfo = renderDetailBanner(stickyHeader, cover, "Back to decks", () => {
 		this.openDeckId = null;
 		this.deckCardFilterTokens = [];
 		this.deckCardFilterDraft = "";
@@ -1107,110 +1118,114 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 		this.deckBulkBarWasVisible = false;
 		this.render();
 	});
-
-	const titleRow = headerBanner.createDiv({ cls: "mtg-deck-title-row" });
-	const titleInfo = titleRow.createDiv({ cls: "mtg-title-info" });
-	// Opens the settings (DeckSettingsModal) on clicking the title, instead of
-	// the original inline rename — explicitly requested, renaming remains
-	// accessible from this same window. openDeckSettings is reused further
-	// down by menuBtn (the "..." button) to avoid duplicating the construction
-	// of the modal.
-	const openDeckSettings = () => new DeckSettingsModal(this.app, this.plugin, this, deck.id).open();
-	const nameRow = titleInfo.createDiv({ cls: "mtg-detail-title-row" });
-	nameRow.createEl("h3", { cls: "mtg-detail-title", text: deck.name });
-	nameRow.setAttribute("title", "Deck settings");
-	nameRow.addEventListener("click", openDeckSettings);
-	const totalDeckQty = deck.cards.reduce((s, c) => s + c.count, 0);
-	const deckFormatLabel = deck.format
-		? LEGALITY_SEARCH_FORMATS.find((f) => f.key === deck.format)?.label
-		: undefined;
+	renderDetailTitle(titleInfo, deck.name, settings);
 	const currency = this.plugin.settings.priceCurrency;
 	const pricedCards = pricedDeckCards(deck);
 	// Every board, like the two counts before it (and like Home's total for the decks).
 	const deckValue = pricedCards.reduce((s, c) => s + cardValue(c, currency), 0);
-	const { valueLine } = renderDetailStats(
-		titleInfo,
-		`${deckFormatLabel ? deckFormatLabel + " · " : ""}${formatCount(deck.cards.length)} unique · ${formatCount(totalDeckQty)} cards`,
-		formatMoney(deckValue, currency)
-	);
+	const { countsLine, valueLine } = renderDetailStats(titleInfo, "", formatMoney(deckValue, currency));
+	writeDeckLine(countsLine, deck, this.plugin);
 	renderPriceTrend(this.plugin, valueLine, pricedCards, currency);
+}
 
-	// "+ Add cards"/"Deck stats"/"Select cards"/"..." used to live on the
-	// title row, at the very top — moved here, to the right of the search bar,
-	// to gain vertical height (explicitly requested, annotated screenshot in
-	// support, same change as My Collection/My Wantlists).
-	// Everything under the title lives in ONE element, `toolsEl` (see renderListDetail): on a phone it moves to the top of the
-	// scrolling area and collapses while reading.
-	const toolsEl = stickyHeader.createDiv({ cls: "mtg-detail-tools" });
-	const searchActionsRow = toolsEl.createDiv({ cls: "mtg-detail-search-actions-row" });
-	const filterRow = searchActionsRow.createDiv({ cls: "mtg-collection-toolbar mtg-inline-filter-row" });
-	const actionsRow = searchActionsRow.createDiv({ cls: "mtg-detail-search-actions" });
+// "Commander · 17 unique · 33 cards": the line under a deck's name, on its tile and in its header. "unique" counts the
+// entries and "cards" the copies, as in My Collection and My Wantlists. Given the plugin (the header), a Commander deck's
+// bracket follows the format; a tile shows it elsewhere.
+function writeDeckLine(line: HTMLElement, deck: Deck, plugin?: MTGCollectionPlugin) {
+	const format = deck.format ? LEGALITY_SEARCH_FORMATS.find((f) => f.key === deck.format)?.label : undefined;
+	if (format) line.createSpan({ text: `${format} · ` });
+	if (plugin && deck.format === "commander") renderDeckBracket(plugin, line.createSpan({ cls: "mtg-deck-bracket" }), deck, " · ");
+	const copies = deck.cards.reduce((sum, c) => sum + c.count, 0);
+	line.createSpan({ text: `${formatCount(deck.cards.length)} unique · ${formatCount(copies)} cards` });
+}
 
-	const addBtn = actionsRow.createEl("button", {
-		text: "+ Add cards",
-		cls: "mtg-search-add-btn",
+// The bracket of a Commander deck: the one its owner chose, as is (nothing is read for it, so nothing is asked of Scryfall or
+// Commander Spellbook for a tile), else the lowest one its cards allow ("2+" = 2 or higher, 5 being the last; see
+// core/bracket.ts). While that one is read for the first time, an unseen stand-in holds its place; with nothing to show the
+// element goes. What arrives after the view was redrawn fills an element that is no longer on screen: the new draw asked for
+// its own.
+export function renderDeckBracket(plugin: MTGCollectionPlugin, el: HTMLElement, deck: Deck, after: string) {
+	const declared = readDeclaredBracket(deck.declaredBracket);
+	if (declared !== null) {
+		el.removeClass("is-loading");
+		el.setText(`${declaredBadge(declared)}${after}`);
+		return;
+	}
+	const write = (floor: BracketFloor) => el.setText(`${floorBadge(floor)}${after}`);
+	const fill = (floor: BracketFloor | null) => {
+		el.removeClass("is-loading");
+		if (floor === null) el.remove();
+		else write(floor);
+	};
+	const known = plugin.peekDeckBracket(deck);
+	if (!known.pending) {
+		fill(known.floor);
+		return;
+	}
+	if (known.floor === null) {
+		el.addClass("is-loading");
+		write(2);
+	} else {
+		write(known.floor);
+	}
+	void plugin.loadDeckBracket(deck).then(fill);
+}
+
+// The window "+ Add cards" opens on a deck.
+function openAddDeckCardsModal(this: MTGCollectionView, deck: Deck) {
+	const modal = new AddCardsModal(this.app, this.plugin, {
+		// DeckCard has no id field of its own (see data-model.ts) — scryfallId
+		// serves as the key everywhere else for a given deck
+		// (changeDeckCardCount/removeDeckCard/undoAddToDeck), reused here to
+		// satisfy the { id, count, listId } shape expected by
+		// AddCardsModalOptions.onAdd (harmonization with Collection/Wantlist
+		// explicitly requested — the Deck flow until now had neither a stepper,
+		// nor a clickable tile, nor a history panel).
+		onAdd: (card, options) => {
+			const row = this.plugin.addCardToDeck(deck.id, card, options.language);
+			return row ? { id: row.scryfallId, count: row.count, listId: deck.id } : undefined;
+		},
+		onChangeQuantity: (entryId, delta, onDone) =>
+			this.plugin.changeDeckCardCount(deck.id, entryId, delta, onDone),
+		onOpenDetail: (entryId, onDetailClosed) =>
+			this.openDeckCardDetailById(deck.id, entryId, onDetailClosed),
+		// Same reasoning as undoAddToCollection/undoAddToWantlist (onUndoAdd,
+		// shared-search-ui.ts) — reshapes { id, count } from DeckCard (scryfallId,
+		// not id) for the same reason as onAdd above.
+		onUndoAdd: (card, _options, undoListId, delta) => {
+			const row = this.plugin.undoAddToDeck(card.id, undoListId, delta);
+			return row ? { id: row.scryfallId, count: row.count } : undefined;
+		},
+		destinationName: deck.name,
+		// "deck": ChangePrintingModal/CopyCardModal accept neither one "deck" as a
+		// source (see sourceKind, shared-search-ui.ts) — the "Change
+		// printing"/"Move card" links of the "Add history" panel therefore never
+		// display here, consistent with the already established absence of any
+		// move concept for a deck card.
+		sourceKind: "deck",
+		// This window has no Finish/Language/Condition selector (the last one,
+		// specific to the Wantlist flow, was removed): a deck card's finish is
+		// edited in its detail window.
+		titleText: `Add cards to "${deck.name}"`,
+		onClosed: () => this.render(),
 	});
-	addBtn.addEventListener("click", () => {
-		const modal = new AddCardsModal(this.app, this.plugin, {
-			// DeckCard has no id field of its own (see data-model.ts) — scryfallId
-			// serves as the key everywhere else for a given deck
-			// (changeDeckCardCount/removeDeckCard/undoAddToDeck), reused here to
-			// satisfy the { id, count, listId } shape expected by
-			// AddCardsModalOptions.onAdd (harmonization with Collection/Wantlist
-			// explicitly requested — the Deck flow until now had neither a stepper,
-			// nor a clickable tile, nor a history panel).
-			onAdd: (card, options) => {
-				const row = this.plugin.addCardToDeck(deck.id, card, options.language);
-				return row ? { id: row.scryfallId, count: row.count, listId: deck.id } : undefined;
-			},
-			onChangeQuantity: (entryId, delta, onDone) =>
-				this.plugin.changeDeckCardCount(deck.id, entryId, delta, onDone),
-			onOpenDetail: (entryId, onDetailClosed) =>
-				this.openDeckCardDetailById(deck.id, entryId, onDetailClosed),
-			// Same reasoning as undoAddToCollection/undoAddToWantlist (onUndoAdd,
-			// shared-search-ui.ts) — reshapes { id, count } from DeckCard (scryfallId,
-			// not id) for the same reason as onAdd above.
-			onUndoAdd: (card, _options, undoListId, delta) => {
-				const row = this.plugin.undoAddToDeck(card.id, undoListId, delta);
-				return row ? { id: row.scryfallId, count: row.count } : undefined;
-			},
-			destinationName: deck.name,
-			// "deck": ChangePrintingModal/CopyCardModal accept neither one "deck" as a
-			// source (see sourceKind, shared-search-ui.ts) — the "Change
-			// printing"/"Move card" links of the "Add history" panel therefore never
-			// display here, consistent with the already established absence of any
-			// move concept for a deck card.
-			sourceKind: "deck",
-			// This window has no Finish/Language/Condition selector (the last one,
-			// specific to the Wantlist flow, was removed): a deck card's finish is
-			// edited in its detail window.
-			titleText: `Add cards to "${deck.name}"`,
-			onClosed: () => this.render(),
-		});
-		modal.open();
-	});
+	modal.open();
+}
+
+// The search bar, the buttons beside it, Group by / Sort by and the board tabs. Returns what the cards below need.
+function renderDeckTools(this: MTGCollectionView, stickyHeader: HTMLElement, deck: Deck, settings: DetailSettings) {
+	const { toolsEl, filterRow, actionsRow } = renderDetailToolbar(stickyHeader, () => openAddDeckCardsModal.call(this, deck));
 
 	// "Deck Stats" (2026-09-02) — mana curve/colors/types of THIS deck, see
 	// DeckStatsModal. A first attempt as a 5th display mode (next to
 	// List/Grid/Table/Card) was explicitly asked to be returned to a modal —
 	// this header button is the entry point in place of the 5th button of the
 	// list/grid/table/card cluster (renderGroupSortBar).
-	const statsBtn = actionsRow.createDiv({
-		cls: "mtg-tile-menu-btn mtg-tile-menu-btn-large",
-	});
-	setIcon(statsBtn, "bar-chart-3");
-	statsBtn.setAttribute("title", "Deck stats");
-	statsBtn.addEventListener("click", () => {
-		new DeckStatsModal(this.app, deck).open();
+	renderToolButton(actionsRow, "bar-chart-3", "Deck stats", () => {
+		new DeckStatsModal(this.app, this.plugin, deck).open();
 	});
 
-	const selectModeBtn = actionsRow.createDiv({
-		cls: "mtg-tile-menu-btn mtg-tile-menu-btn-large",
-	});
-	if (this.deckSelectMode) selectModeBtn.addClass("is-active");
-	setIcon(selectModeBtn, this.deckSelectMode ? "x" : "square-mouse-pointer");
-	selectModeBtn.setAttribute("title", this.deckSelectMode ? "Exit select mode" : "Select cards");
-	selectModeBtn.addEventListener("click", () => {
+	renderSelectModeButton(actionsRow, this.deckSelectMode, () => {
 		this.deckSelectMode = !this.deckSelectMode;
 		if (!this.deckSelectMode) {
 			this.selectedDeckCardIds.clear();
@@ -1219,12 +1234,7 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 		this.render();
 	});
 
-	const menuBtn = actionsRow.createDiv({
-		cls: "mtg-tile-menu-btn mtg-tile-menu-btn-large",
-	});
-	setIcon(menuBtn, "more-vertical");
-	menuBtn.setAttribute("title", "Deck settings");
-	menuBtn.addEventListener("click", openDeckSettings);
+	renderToolButton(actionsRow, "more-vertical", settings.label, settings.open);
 
 	// Deck cards limited to the active tab (see renderDeckBoardTabs higher up)
 	// — the usual text filter/Group by/Sort by apply AFTERWARDS, only inside
@@ -1263,7 +1273,7 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 	// a format is chosen (Deck.format) — feeds the small per-card legality
 	// badge (see buildDeckCardRow/buildDeckCardTile further down,
 	// deckLegalityBadge) without waiting for any "legal:" filter to be typed
-	// (unlike renderListDetail, where this same grouped fetch is triggered
+	// (unlike renderListTools, where this same grouped fetch is triggered
 	// ONLY by an active filter — here it is the deck's own format that plays
 	// this role). bulkFetchLegalities is already generic over any set of ids
 	// (not just Collection/Wantlist), and is an instant no-op if everything is
@@ -1282,8 +1292,18 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 	// call needs no data computed further down.
 	this.renderDeckBoardTabs(deck, toolsEl);
 
+	return { toolsEl, boardCards, filteredCards };
+}
+
+// The scrolling part: the "Cards: …" title, then the groups and their rows (or the piles of the Stacks view).
+function renderDeckCards(
+	this: MTGCollectionView,
+	stickyHeader: HTMLElement,
+	deck: Deck,
+	{ toolsEl, boardCards, filteredCards }: ReturnType<typeof renderDeckTools>
+) {
 	const renderSignature = JSON.stringify([
-		deckId,
+		deck.id,
 		this.deckActiveBoard,
 		this.deckCardFilterTokens,
 		this.deckCardFilterDraft,
@@ -1324,15 +1344,7 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 	const navOrder = cardGroups.flatMap((g) => g.cards);
 	this.navOrderForDeckClick = navOrder;
 
-	// See the equivalent comment in renderListDetail — same reasoning, the
-	// Stacks view (renderDeckStacksView) builds its own content inside THIS
-	// same `list`, so it inherits it too.
-	const scrollArea = this.bodyEl.createDiv({ cls: "mtg-detail-scroll-area" });
-	scrollArea.addEventListener("scroll", () => this.handleScrollAreaScroll(scrollArea));
-	// See the equivalent comment in renderListDetail.
-	setupPanelScrollFade(scrollArea);
-	// Phone only: the rows under the title (search, Group by, board tabs...) go to the top of this area and collapse while reading.
-	this.attachDetailTools(toolsEl, stickyHeader, scrollArea, this.deckSelectMode);
+	const scrollArea = createDetailScrollArea(this, toolsEl, stickyHeader, this.deckSelectMode);
 	// "Cards: …" title — applies to the active tab
 	// (Mainboard/Sideboard/Maybeboard), like the filter itself: see
 	// renderCardsCountTitle.
@@ -1407,6 +1419,8 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 		return;
 	}
 
+	const rowKey = (card: DeckCard) => `${deck.id}:${card.scryfallId}`;
+	const viewMode = () => phoneAwareViewMode(this.deckViewMode);
 	visibleGroups.forEach((cardGroup) => {
 		if (cardGroup.isTokens) {
 			renderTokensCountTitle(
@@ -1417,149 +1431,38 @@ export function renderDeckDetail(this: MTGCollectionView, deckId: string) {
 			);
 		}
 		const groupRows: HTMLElement[] = [];
-		const isCollapsed = cardGroup.label
-			? this.deckCollapsedGroups.has(cardGroup.label)
-			: false;
+		const isCollapsed = cardGroup.label ? this.deckCollapsedGroups.has(cardGroup.label) : false;
 
 		if (cardGroup.label) {
-			const headerEl = list.createDiv({ cls: "mtg-group-header" });
-			if (isCollapsed) headerEl.addClass("is-group-collapsed");
-			if (this.deckGroupBy === "color") {
-				const hex =
-					GROUP_LABEL_HEX[cardGroup.label] ??
-					(cardGroup.label.includes("/") ? GROUP_LABEL_HEX.Multicolor : undefined);
-				if (hex) {
-					headerEl.addClass("mtg-group-header-colored");
-					headerEl.style.setProperty("--mtg-group-color", hex);
-				}
-			}
-
-			const fullGroupCards = fullGroupCardsByLabel.get(cardGroup.label) ?? cardGroup.cards;
-			const allSelected =
-				fullGroupCards.length > 0 &&
-				fullGroupCards.every((c) => this.selectedDeckCardIds.has(c.scryfallId));
-			const selectGroupBtn = headerEl.createDiv({ cls: "mtg-group-header-select-btn" });
-			if (allSelected) selectGroupBtn.addClass("is-checked");
-			setIcon(selectGroupBtn, allSelected ? "square-check" : "square");
-			selectGroupBtn.setAttribute(
-				"title",
-				allSelected ? "Deselect all cards in this group" : "Select all cards in this group"
-			);
-			selectGroupBtn.addEventListener("click", (evt) => {
-				evt.stopPropagation();
-				this.deckSelectMode = true;
-				if (allSelected) {
-					fullGroupCards.forEach((c) => this.selectedDeckCardIds.delete(c.scryfallId));
-				} else {
-					fullGroupCards.forEach((c) => this.selectedDeckCardIds.add(c.scryfallId));
-				}
-				this.render();
-			});
-
-			const centerEl = headerEl.createDiv({ cls: "mtg-group-header-center" });
-			if (cardGroup.colorKeys) {
-				const iconsEl = centerEl.createSpan({ cls: "mtg-group-header-icons" });
-				cardGroup.colorKeys.forEach((letter) => {
-					const iconEl = iconsEl.createSpan({ cls: "mtg-group-header-icon" });
-					void this.plugin.getManaSymbolSvg(letter).then((svg) => {
-						if (!svg) return;
-						setSvgMarkup(iconEl, svg);
-						const svgEl = iconEl.querySelector("svg");
-						if (svgEl) {
-							svgEl.setAttribute("width", "34");
-							svgEl.setAttribute("height", "34");
-						}
-					});
-				});
-			} else if (cardGroup.manaValueKey !== undefined) {
-				const iconEl = centerEl.createSpan({ cls: "mtg-group-header-icon" });
-				const labelEl = centerEl.createSpan({ cls: "mtg-group-header-label" });
-				void this.plugin.getManaSymbolSvg(String(Math.round(cardGroup.manaValueKey))).then((svg) => {
-					if (!svg) {
-						labelEl.setText(cardGroup.label);
-						return;
-					}
-					setSvgMarkup(iconEl, svg);
-					const svgEl = iconEl.querySelector("svg");
-					if (svgEl) {
-						svgEl.setAttribute("width", "34");
-						svgEl.setAttribute("height", "34");
-					}
-				});
-			} else if (cardGroup.languageKey) {
-				// Grouping by language: its flag just before its name.
-				createLanguageIcon(centerEl.createSpan({ cls: "mtg-group-header-icon" }), cardGroup.languageKey);
-				centerEl.createSpan({ cls: "mtg-group-header-label", text: cardGroup.label });
-			} else if (cardGroup.setCodeKey) {
-				const iconEl = centerEl.createSpan({ cls: "mtg-group-header-icon" });
-				centerEl.createSpan({ cls: "mtg-group-header-label", text: cardGroup.label });
-				void this.plugin.getSetIconSvg(cardGroup.setCodeKey).then((svg) => {
-					if (!svg) return;
-					setSvgMarkup(iconEl, svg);
-					applySvgColor(iconEl, "#ffffff");
-					const svgEl = iconEl.querySelector("svg");
-					if (svgEl) {
-						svgEl.setAttribute("width", "22");
-						svgEl.setAttribute("height", "22");
-					}
-				});
-			} else {
-				centerEl.createSpan({ cls: "mtg-group-header-label", text: cardGroup.label });
-			}
-
-			const rightEl = headerEl.createDiv({ cls: "mtg-group-header-right" });
-			// Like the deck tiles (deck.cards.length unique · totalQty cards):
-			// fullGroupCards.length counts the distinct cards, totalQty sums their
-			// copies (DeckCard.count).
-			const totalQty = fullGroupCards.reduce((s, c) => s + c.count, 0);
-			rightEl.createSpan({
-				cls: "mtg-group-header-count",
-				text: `${formatCount(fullGroupCards.length)} unique · ${formatCount(totalQty)} ${totalQty === 1 ? "card" : "cards"}`,
-			});
-			const chevronEl = rightEl.createDiv({ cls: "mtg-group-header-chevron" });
-			setIcon(chevronEl, "chevron-down");
-
-			headerEl.addEventListener("click", (evt) => {
-				if ((evt.target as HTMLElement).closest(".mtg-group-header-select-btn")) return;
-				const nowCollapsed = !this.deckCollapsedGroups.has(cardGroup.label);
-				if (nowCollapsed) this.deckCollapsedGroups.add(cardGroup.label);
-				else this.deckCollapsedGroups.delete(cardGroup.label);
-				headerEl.toggleClass("is-group-collapsed", nowCollapsed);
-				this.toggleGroupRows(list, headerEl, groupRows, nowCollapsed, phoneAwareViewMode(this.deckViewMode));
+			renderGroupHeader(this, list, cardGroup, {
+				groupCards: fullGroupCardsByLabel.get(cardGroup.label) ?? cardGroup.cards,
+				tintByColor: this.deckGroupBy === "color",
+				isCollapsed,
+				collapsedGroups: this.deckCollapsedGroups,
+				selected: this.selectedDeckCardIds,
+				idOf: (card) => card.scryfallId,
+				enterSelectMode: () => {
+					this.deckSelectMode = true;
+				},
+				rows: groupRows,
+				viewMode,
 			});
 		}
 
-		cardGroup.cards.forEach((card) => {
-			const rowOuter = list.createDiv({ cls: "mtg-card-row-outer" });
-			groupRows.push(rowOuter);
-			if (isCollapsed) {
-				rowOuter.addClass("mtg-hidden");
-				if (phoneAwareViewMode(this.deckViewMode) !== "table") rowOuter.addClass("mtg-row-collapsed");
-			}
-
-			const isSelected = this.selectedDeckCardIds.has(card.scryfallId);
-			const cacheKey = `${deck.id}:${card.scryfallId}`;
-			const signature = this.deckCardRowSignature(deck, card, isSelected);
-			const cached = this.cachedDeckRowElements.get(cacheKey);
-			const row =
-				cached && cached.signature === signature
-					? cached.el
-					: phoneAwareViewMode(this.deckViewMode) === "card"
-					  ? this.buildDeckCardTile(deck, card, isSelected)
-					  : this.buildDeckCardRow(deck, card, isSelected);
-			if (!cached || cached.signature !== signature) {
-				this.cachedDeckRowElements.set(cacheKey, { signature, el: row });
-			}
-			rowOuter.appendChild(row);
+		renderGroupRows(list, cardGroup, {
+			rows: groupRows,
+			isCollapsed,
+			viewMode,
+			isSelected: (card) => this.selectedDeckCardIds.has(card.scryfallId),
+			cache: this.cachedDeckRowElements,
+			keyOf: rowKey,
+			signature: (card, isSelected) => this.deckCardRowSignature(deck, card, isSelected),
+			row: (card, isSelected) => this.buildDeckCardRow(deck, card, isSelected),
+			tile: (card, isSelected) => this.buildDeckCardTile(deck, card, isSelected),
 		});
 	});
 
-	const liveDeckRowIds = new Set(
-		cardGroups.flatMap((g) => g.cards.map((c) => `${deck.id}:${c.scryfallId}`))
-	);
-	for (const id of this.cachedDeckRowElements.keys()) {
-		if (!liveDeckRowIds.has(id)) this.cachedDeckRowElements.delete(id);
-	}
+	pruneRowCache(this.cachedDeckRowElements, cardGroups, rowKey);
 
 	if (filteredCards.length > this.deckRenderLimit) {
 		this.renderLoadMoreSentinel(list, () => {

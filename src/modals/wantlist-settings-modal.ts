@@ -54,6 +54,8 @@ export class WantlistSettingsModal extends Modal {
 	private pickingCoverImage = false;
 	private pickingIcon = false;
 	private alertField: ListAlertField | null = null;
+	// What has been typed in the name field and not saved yet: a redraw (the cover or icon screens, a removed icon) must not lose it.
+	private typedName: string | null = null;
 	// State of the icon picker (current choice, tab, deduplicated sets), see IconPickerState.
 	private iconPicker = newIconPickerState();
 
@@ -211,7 +213,8 @@ export class WantlistSettingsModal extends Modal {
 
 		contentEl.createEl("h2", { text: "Wantlist settings" });
 
-		const nameInput = renderNameField(contentEl, "Wantlist name", wantlist.name);
+		const nameInput = renderNameField(contentEl, "Wantlist name", this.typedName ?? wantlist.name);
+		nameInput.addEventListener("input", () => (this.typedName = nameInput.value));
 
 		renderDisplaySettings(contentEl, {
 			noun: "wantlist",

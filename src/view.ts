@@ -119,6 +119,8 @@ export class MTGCollectionView extends ItemView {
 	// view for the same reason, Home is rebuilt by every render() and the block redraws only its chart on a click.
 	homeBreakdownTab: BreakdownKey = "color";
 	homeBreakdownMode: BreakdownMode = "cards";
+	// The tab of Home's "Your movers" (renderHomeOwnMovers), a session choice like the two lines above.
+	homeOwnMoversTab: "rises" | "falls" = "rises";
 	// Unsubscription of Home's GitHub status line (only one at a time: each render of Home replaces the previous one).
 	homeSyncUnsub: (() => void) | null = null;
 	openListId: string | null = null;
@@ -868,6 +870,7 @@ export class MTGCollectionView extends ItemView {
 	renderHomeRecentCarousel = homeRender.renderHomeRecentCarousel;
 	renderHomeValueHistory = homeRender.renderHomeValueHistory;
 	renderHomeBreakdown = homeRender.renderHomeBreakdown;
+	renderHomeOwnMovers = homeRender.renderHomeOwnMovers;
 	renderHomeDecksToFinish = homeRender.renderHomeDecksToFinish;
 	renderHomeMarketTrends = homeRender.renderHomeMarketTrends;
 

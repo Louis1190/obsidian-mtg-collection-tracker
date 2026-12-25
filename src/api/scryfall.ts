@@ -48,6 +48,8 @@ export interface ScryfallCard {
 	colors?: string[];
 	keywords?: string[];
 	released_at?: string;
+	// True for a printing that exists online only (Arena, Magic Online).
+	digital?: boolean;
 	// "split" covers Fire // Ice as well as Never // Return (the Aftermath
 	// mechanic, merged by Scryfall under this same layout — see
 	// getSplitCardInfo further down); "transform"/"modal_dfc"/etc. for real
@@ -151,7 +153,7 @@ export type ScryfallImmutableSnapshot = Pick<
 	// mana_cost/type_line : root-level only (a multi-face card's own
 	// per-face values already come through card_faces[] above, which
 	// CardTextInfo.faces/CardTextFace already carry — see buildCardTextInfo
-	// below) — needed by CardPreviewModal's single-face path, the first
+	// below) — needed by CardPreviewModal, the first
 	// consumer of this type with no CollectionCard/DeckCard/WantlistCard of
 	// its own already caching these (see CardTextInfo's own comment for why
 	// every earlier consumer never needed them here).
@@ -713,6 +715,26 @@ export async function fetchLatestPaperPrintings(
 		hasMore: !!body.has_more,
 		totalCards: typeof body.total_cards === "number" ? body.total_cards : cards.length,
 	};
+}
+
+// The names of every card a search finds, all its pages or nothing: a partial list would read as "the deck has none of
+// these". null = not answered, and so is "no card at all" (a Tagger tag that was renamed answers that way).
+export async function fetchScryfallCardNames(query: string): Promise<string[] | null> {
+	const names: string[] = [];
+	let url: string | null = `https://api.scryfall.com/cards/search?q=${encodeURIComponent(query)}`;
+	try {
+		while (url) {
+			const res: RequestUrlResponse = await requestScryfall({ url, headers: SCRYFALL_HEADERS, throw: false });
+			if (res.status !== 200) return null;
+			const body = res.json as ScryfallListBody & { next_page?: string };
+			for (const card of body.data ?? []) names.push(card.name);
+			// Never follow a page address that leaves Scryfall.
+			url = body.has_more && body.next_page?.startsWith("https://api.scryfall.com/") ? body.next_page : null;
+		}
+	} catch {
+		return null;
+	}
+	return names.length > 0 ? names : null;
 }
 
 export function getImageUrl(card: Pick<ScryfallCard, "image_uris" | "card_faces">): string {
